@@ -1,0 +1,444 @@
+"""Automatic background discovery service for finding and adding new works."""
+
+from __future__ import annotations
+
+import logging
+import random
+from typing import List, Dict, Optional
+from collections import Counter
+
+from ao3tracker.db import get_connection
+from ao3tracker.recommendation.discovery import (
+    analyze_user_preferences,
+    build_ao3_search_url,
+    parse_ao3_search_results,
+    discover_works_from_ao3,
+)
+from ao3tracker.scrape_works import scrape_and_store_works
+
+logger = logging.getLogger(__name__)
+
+
+def generate_diversified_searches(
+    preferences: Dict,
+    num_searches: int = 5,
+    preference_weight: float = 0.7,
+) -> List[Dict[str, any]]:
+    """Generate diversified search queries based on preferences.
+    
+    Args:
+        preferences: User preferences from analyze_user_preferences()
+        num_searches: Number of different searches to generate
+        preference_weight: Weight for preference-based searches (0.0-1.0)
+            Higher = more preference-focused, lower = more diverse
+    
+    Returns:
+        List of search parameter dicts
+    """
+    searches = []
+    
+    # Preference-based searches (weighted heavily)
+    num_preference_searches = int(num_searches * preference_weight)
+    
+    # Search 1: Top fandom + top relationships (one fandom only)
+    if preferences['top_fandoms'] and preferences['top_relationships']:
+        for i in range(min(num_preference_searches, 2)):
+            # Use only one fandom at a time
+            top_fandom = preferences['top_fandoms'][0][0]
+            relationships = [r[0] for r in preferences['top_relationships'][:1]]
+            searches.append({
+                'fandoms': [top_fandom],  # Single fandom only
+                'relationships': relationships,
+                'rating': preferences.get('preferred_rating'),
+                'weight': 'high',
+            })
+    
+    # Search 2: Top fandom + top characters (one fandom only)
+    if preferences['top_fandoms'] and preferences['top_characters']:
+        top_fandom = preferences['top_fandoms'][0][0]
+        characters = [c[0] for c in preferences['top_characters'][:2]]
+        searches.append({
+            'fandoms': [top_fandom],  # Single fandom only
+            'characters': characters,
+            'rating': preferences.get('preferred_rating'),
+            'weight': 'high',
+        })
+    
+    # Search 3: Top fandom + top tags (one fandom only)
+    if preferences['top_fandoms'] and preferences['top_tags']:
+        top_fandom = preferences['top_fandoms'][0][0]
+        tags = [t[0] for t in preferences['top_tags'][:3]]
+        searches.append({
+            'fandoms': [top_fandom],  # Single fandom only
+            'tags': tags,
+            'rating': preferences.get('preferred_rating'),
+            'weight': 'high',
+        })
+    
+    # Diversified searches (to avoid too much of one type)
+    num_diverse_searches = num_searches - len(searches)
+    
+    # Add some variety: single fandom searches, different combinations
+    if preferences['top_fandoms'] and num_diverse_searches > 0:
+        # Use different fandoms one at a time
+        all_fandoms = [f[0] for f in preferences['top_fandoms']]
+        for i in range(min(num_diverse_searches, len(all_fandoms))):
+            fandom = all_fandoms[i] if i < len(all_fandoms) else all_fandoms[0]
+            searches.append({
+                'fandoms': [fandom],  # Single fandom only
+                'rating': preferences.get('preferred_rating'),
+                'weight': 'medium',
+            })
+    
+    # If we still need more searches, add some with different tags
+    if preferences['top_tags'] and len(searches) < num_searches:
+        remaining = num_searches - len(searches)
+        all_tags = [t[0] for t in preferences['top_tags']]
+        for i in range(min(remaining, len(all_tags))):
+            tag = random.choice(all_tags) if len(all_tags) > 1 else all_tags[0]
+            searches.append({
+                'tags': [tag],
+                'weight': 'medium',
+            })
+    
+    return searches[:num_searches]
+
+
+def build_search_url_from_params(params: Dict) -> str:
+    """Build AO3 search URL from search parameters.
+    
+    Args:
+        params: Dict with 'fandoms', 'characters', 'relationships', 'tags', 'rating'
+    
+    Returns:
+        AO3 search URL
+    """
+    from urllib.parse import urlencode
+    
+    base_url = "https://archiveofourown.org/works/search"
+    search_params = {}
+    
+    # Use proper AO3 parameter names (only one fandom at a time)
+    if params.get('fandoms'):
+        # Only use the first fandom to avoid search issues
+        fandom = params['fandoms'][0] if params['fandoms'] else None
+        if fandom:
+            search_params['work_search[fandom_names]'] = fandom
+    
+    if params.get('characters'):
+        search_params['work_search[character_names]'] = ' | '.join(params['characters'])
+    
+    if params.get('relationships'):
+        search_params['work_search[relationship_names]'] = ' | '.join(params['relationships'])
+    
+    if params.get('tags'):
+        search_params['work_search[freeform_names]'] = ' | '.join(params['tags'])
+    
+    # Add rating filter
+    if params.get('rating'):
+        rating_map = {
+            'General Audiences': '9',
+            'Teen And Up Audiences': '10',
+            'Mature': '11',
+            'Explicit': '12',
+            'Not Rated': '13',
+        }
+        rating = params['rating']
+        if rating in rating_map:
+            search_params['work_search[rating_ids]'] = rating_map[rating]
+    
+    # Prefer complete works
+    search_params['work_search[complete]'] = 'T'
+    
+    # Sort by kudos (popular works)
+    search_params['work_search[sort_column]'] = 'kudos_count'
+    search_params['work_search[sort_direction]'] = 'desc'
+    
+    # Minimum word count (use >5000, HTML entity encoded as AO3 expects)
+    # Prefer higher word count stories
+    # AO3 format: work_search[word_count]=%26gt%3B5000 (which is &gt;5000, HTML entity for >)
+    search_params['work_search[word_count]'] = '%26gt%3B5000'
+    
+    # Add commit parameter (AO3 requires this)
+    search_params['commit'] = 'Search'
+    
+    # Build URL with proper encoding
+    query_string = urlencode(search_params, doseq=False)
+    return f"{base_url}?{query_string}"
+
+
+def run_auto_discovery(
+    user_id: int = 1,
+    max_works_per_search: int = 20,
+    max_total_works: int = 100,
+    login: bool = False,
+    username: Optional[str] = None,
+    password: Optional[str] = None,
+) -> Dict[str, any]:
+    """Run automatic discovery and scraping of new works.
+    
+    This function:
+    1. Analyzes user preferences
+    2. Generates diversified search queries
+    3. Searches AO3 for each query
+    4. Scrapes discovered works and adds to database
+    5. Rebuilds recommendation model
+    
+    Args:
+        user_id: User ID
+        max_works_per_search: Maximum works to discover per search query
+        max_total_works: Maximum total works to scrape in this run
+        login: Whether to login to AO3
+        username: AO3 username (if login=True)
+        password: AO3 password (if login=True)
+    
+    Returns:
+        Dict with statistics about the discovery run
+    """
+    logger.info("Starting automatic discovery run...")
+    print(f"[Auto-Discovery] Starting automatic discovery run...")
+    
+    # Analyze user preferences
+    preferences = analyze_user_preferences(user_id)
+    
+    if not preferences['top_fandoms']:
+        logger.info("No preferences found. User needs to interact with works first.")
+        print(f"[Auto-Discovery] No preferences found. User needs to interact with works first.")
+        return {
+            'status': 'skipped',
+            'message': 'No preferences found. Interact with works to enable auto-discovery.',
+            'searches_run': 0,
+            'works_discovered': 0,
+            'works_scraped': 0,
+        }
+    
+    # Generate diversified search queries
+    searches = generate_diversified_searches(
+        preferences,
+        num_searches=5,
+        preference_weight=0.7,  # 70% preference-based, 30% diverse
+    )
+    
+    logger.info(f"Generated {len(searches)} search queries")
+    print(f"[Auto-Discovery] Generated {len(searches)} diversified search queries")
+    
+    # Discover works from each search
+    all_discovered_urls = []
+    search_results = []
+    
+    import requests
+    session = requests.Session()
+    session.headers.update({
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+    })
+    
+    # Login if requested
+    if login and username and password:
+        try:
+            login_url = "https://archiveofourown.org/users/login"
+            login_page = session.get(login_url)
+            from bs4 import BeautifulSoup
+            soup = BeautifulSoup(login_page.text, 'html.parser')
+            
+            token_input = soup.find('input', {'name': 'authenticity_token'})
+            if token_input:
+                token = token_input.get('value', '')
+                login_data = {
+                    'user[login]': username,
+                    'user[password]': password,
+                    'authenticity_token': token,
+                }
+                session.post(login_url, data=login_data)
+                logger.info("Logged in to AO3 for auto-discovery")
+        except Exception as e:
+            logger.warning(f"Failed to login to AO3: {e}")
+    
+    # Run each search
+    for idx, search_params in enumerate(searches, 1):
+        try:
+            search_url = build_search_url_from_params(search_params)
+            logger.info(f"Searching: {search_url}")
+            
+            # Build search description
+            search_desc = []
+            if search_params.get('fandoms'):
+                search_desc.append(f"fandoms: {', '.join(search_params['fandoms'][:2])}")
+            if search_params.get('characters'):
+                search_desc.append(f"characters: {', '.join(search_params['characters'][:2])}")
+            if search_params.get('relationships'):
+                search_desc.append(f"ships: {', '.join(search_params['relationships'][:1])}")
+            if search_params.get('tags'):
+                search_desc.append(f"tags: {', '.join(search_params['tags'][:2])}")
+            desc = ', '.join(search_desc) if search_desc else "general search"
+            print(f"[Auto-Discovery] Search {idx}/{len(searches)}: {desc}")
+            
+            # Fetch search results from multiple pages (at least 3 pages)
+            work_urls = []
+            pages_to_check = 3  # Check at least 3 pages
+            
+            print(f"[Auto-Discovery]   Checking {pages_to_check} pages of search results...")
+            
+            for page_num in range(1, pages_to_check + 1):
+                # Add page parameter to URL
+                page_url = search_url
+                if '?' in page_url:
+                    page_url += f"&page={page_num}"
+                else:
+                    page_url += f"?page={page_num}"
+                
+                try:
+                    response = session.get(page_url, timeout=30)
+                    response.raise_for_status()
+                    
+                    # Parse work URLs from this page
+                    page_urls = parse_ao3_search_results(response.text)
+                    
+                    if not page_urls:
+                        # No more results, stop paginating
+                        print(f"[Auto-Discovery]   No more results on page {page_num}, stopping")
+                        break
+                    
+                    work_urls.extend(page_urls)
+                    print(f"[Auto-Discovery]   Page {page_num}: Found {len(page_urls)} works (total: {len(work_urls)})")
+                    
+                    # Stop if we have enough works for this search
+                    if len(work_urls) >= max_works_per_search * 2:
+                        work_urls = work_urls[:max_works_per_search * 2]
+                        break
+                        
+                except Exception as e:
+                    logger.warning(f"Error fetching page {page_num} for search {search_params}: {e}")
+                    print(f"[Auto-Discovery]   Error fetching page {page_num}: {e}")
+                    # Continue with next page or stop if it's the first page
+                    if page_num == 1:
+                        raise
+                    break
+            
+            # Remove duplicates while preserving order
+            seen = set()
+            unique_urls = []
+            for url in work_urls:
+                if url not in seen:
+                    seen.add(url)
+                    unique_urls.append(url)
+            work_urls = unique_urls
+            
+            logger.info(f"Found {len(work_urls)} works in search (from {pages_to_check} pages)")
+            print(f"[Auto-Discovery]   Total unique works found: {len(work_urls)}")
+            
+            # Filter out works already in database
+            conn = get_connection()
+            cur = conn.cursor()
+            
+            import re
+            work_ids = []
+            for url in work_urls:
+                match = re.search(r'/works/(\d+)', url)
+                if match:
+                    work_ids.append(match.group(1))
+            
+            if work_ids:
+                placeholders = ','.join(['?'] * len(work_ids))
+                existing_rows = cur.execute(
+                    f"SELECT ao3_id FROM works WHERE ao3_id IN ({placeholders})",
+                    work_ids
+                ).fetchall()
+                existing_ids = {row['ao3_id'] for row in existing_rows}
+                
+                new_urls = [
+                    url for url in work_urls
+                    if re.search(r'/works/(\d+)', url) and
+                    re.search(r'/works/(\d+)', url).group(1) not in existing_ids
+                ]
+                work_urls = new_urls[:max_works_per_search]
+                if len(existing_ids) > 0:
+                    print(f"[Auto-Discovery]   {len(existing_ids)} already in database, {len(work_urls)} new")
+            else:
+                work_urls = work_urls[:max_works_per_search]
+            
+            conn.close()
+            
+            all_discovered_urls.extend(work_urls)
+            search_results.append({
+                'search_params': search_params,
+                'url': search_url,
+                'found': len(work_urls),
+            })
+            
+            if work_urls:
+                print(f"[Auto-Discovery]   Added {len(work_urls)} new works from this search")
+            
+            # Stop if we've found enough works
+            if len(all_discovered_urls) >= max_total_works:
+                all_discovered_urls = all_discovered_urls[:max_total_works]
+                break
+                
+        except Exception as e:
+            logger.error(f"Error in search {search_params}: {e}", exc_info=True)
+            continue
+    
+    # Remove duplicates
+    all_discovered_urls = list(dict.fromkeys(all_discovered_urls))[:max_total_works]
+    
+    logger.info(f"Total unique works discovered: {len(all_discovered_urls)}")
+    print(f"[Auto-Discovery] Total unique works discovered: {len(all_discovered_urls)}")
+    
+    # Scrape discovered works
+    scraped_count = 0
+    failed_count = 0
+    
+    if all_discovered_urls:
+        logger.info(f"Scraping {len(all_discovered_urls)} discovered works...")
+        print(f"[Auto-Discovery] Scraping {len(all_discovered_urls)} discovered works...")
+        
+        # Scrape in batches to avoid overwhelming the system
+        batch_size = 10
+        for i in range(0, len(all_discovered_urls), batch_size):
+            batch = all_discovered_urls[i:i + batch_size]
+            batch_num = (i // batch_size) + 1
+            total_batches = (len(all_discovered_urls) + batch_size - 1) // batch_size
+            print(f"[Auto-Discovery] Scraping batch {batch_num}/{total_batches} ({len(batch)} works)...")
+            
+            try:
+                scrape_result = scrape_and_store_works(
+                    batch,
+                    force_rescrape=False,
+                    login=login,
+                    username=username,
+                    password=password,
+                )
+                batch_scraped = scrape_result.get('inserted', 0)
+                batch_failed = len(scrape_result.get('errors', []))
+                scraped_count += batch_scraped
+                failed_count += batch_failed
+                if batch_scraped > 0:
+                    print(f"[Auto-Discovery]   Batch {batch_num}: {batch_scraped} works added, {batch_failed} failed")
+            except Exception as e:
+                logger.error(f"Error scraping batch: {e}", exc_info=True)
+                failed_count += len(batch)
+                print(f"[Auto-Discovery]   Batch {batch_num}: Error - {e}")
+    
+    # Rebuild recommendation model if new works were added
+    if scraped_count > 0:
+        try:
+            from ao3tracker.recommendation import get_recommendation_service
+            service = get_recommendation_service()
+            print(f"[Auto-Discovery] Rebuilding recommendation model...")
+            service.rebuild_model()
+            logger.info("Recommendation model rebuilt after auto-discovery")
+            print(f"[Auto-Discovery] Recommendation model rebuilt")
+        except Exception as e:
+            logger.error(f"Error rebuilding model: {e}", exc_info=True)
+            print(f"[Auto-Discovery] Error rebuilding model: {e}")
+    
+    print(f"[Auto-Discovery] Done. Added {scraped_count} works, {failed_count} failed, {len(search_results)} searches run")
+    
+    return {
+        'status': 'success',
+        'searches_run': len(search_results),
+        'works_discovered': len(all_discovered_urls),
+        'works_scraped': scraped_count,
+        'works_failed': failed_count,
+        'search_results': search_results,
+    }
+

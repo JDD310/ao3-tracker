@@ -7,18 +7,39 @@
 
 <div class="stats-grid">
     <div class="stat-item">
-        <strong>Total Works:</strong> {{ works_count }}
+        <strong>Total Works:</strong> {{ "{:,}".format(works_count) }}
     </div>
     <div class="stat-item">
-        <strong>Total Updates:</strong> {{ updates_count }}
+        <strong>Total Updates:</strong> {{ "{:,}".format(updates_count) }}
     </div>
     <div class="stat-item">
-        <strong>Unread Updates:</strong> {{ unread_count }}
+        <strong>Unread Updates:</strong> {{ "{:,}".format(unread_count) }}
+    </div>
+    <div class="stat-item">
+        <strong>Subscriptions:</strong> {{ "{:,}".format(subscriptions_count) }}
+    </div>
+    <div class="stat-item">
+        <strong>Works with Updates:</strong> {{ "{:,}".format(works_with_updates) }}
+    </div>
+    <div class="stat-item">
+        <strong>Works without Updates:</strong> {{ "{:,}".format(works_without_updates) }}
+    </div>
+    <div class="stat-item">
+        <strong>Average Updates per Work:</strong> {{ avg_updates_per_work }}
+    </div>
+    <div class="stat-item">
+        <strong>Total Word Count:</strong> {{ "{:,}".format(total_word_count) }}
+    </div>
+    <div class="stat-item">
+        <strong>Complete Works:</strong> {{ "{:,}".format(complete_works) }}
+    </div>
+    <div class="stat-item">
+        <strong>Incomplete Works:</strong> {{ "{:,}".format(incomplete_works) }}
     </div>
     <div class="stat-item">
         <strong>Last Update Time:</strong> 
         {% if last_update_time %}
-            {{ last_update_time }}
+            <span class="timestamp">{{ last_update_time }}</span>
         {% else %}
             N/A
         {% endif %}
@@ -26,11 +47,195 @@
     <div class="stat-item">
         <strong>Last Ingestion Time:</strong>
         {% if last_ingestion_time %}
-            {{ last_ingestion_time }}
+            <span class="timestamp">{{ last_ingestion_time }}</span>
         {% else %}
             N/A
         {% endif %}
     </div>
 </div>
+
+<h2>Works Over Time</h2>
+<div class="chart-container">
+    <canvas id="worksChart"></canvas>
+</div>
+
+<h2>Updates Over Time</h2>
+<div class="chart-container">
+    <canvas id="updatesChart"></canvas>
+</div>
+
+<h2>Works Status Distribution</h2>
+<div class="chart-container">
+    <canvas id="statusChart"></canvas>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<script>
+    // Format timestamps
+    document.querySelectorAll('.timestamp').forEach(el => {
+        const dateStr = el.textContent;
+        try {
+            const date = new Date(dateStr);
+            el.textContent = date.toLocaleString('en-US', {
+                year: 'numeric',
+                month: 'short',
+                day: 'numeric',
+                hour: '2-digit',
+                minute: '2-digit'
+            });
+        } catch (e) {
+            // Keep original if parsing fails
+        }
+    });
+
+    // Works over time chart
+    const worksData = {{ works_over_time | tojson }};
+    const worksLabels = worksData.map(item => {
+        try {
+            const date = new Date(item.date);
+            return date.toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
+        } catch (e) {
+            return item.date;
+        }
+    });
+    const worksCounts = worksData.map(item => item.count);
+
+    const worksCtx = document.getElementById('worksChart').getContext('2d');
+    new Chart(worksCtx, {
+        type: 'line',
+        data: {
+            labels: worksLabels,
+            datasets: [{
+                label: 'Total Works',
+                data: worksCounts,
+                borderColor: 'rgb(0, 123, 255)',
+                backgroundColor: 'rgba(0, 123, 255, 0.1)',
+                tension: 0.1,
+                fill: true
+            }]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+                legend: {
+                    display: true
+                },
+                tooltip: {
+                    callbacks: {
+                        label: function(context) {
+                            return 'Works: ' + context.parsed.y.toLocaleString();
+                        }
+                    }
+                }
+            },
+            scales: {
+                y: {
+                    beginAtZero: true,
+                    ticks: {
+                        callback: function(value) {
+                            return value.toLocaleString();
+                        }
+                    }
+                }
+            }
+        }
+    });
+
+    // Updates over time chart (cumulative)
+    const updatesData = {{ updates_over_time | tojson }};
+    const updatesLabels = updatesData.map(item => {
+        try {
+            const date = new Date(item.date);
+            return date.toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
+        } catch (e) {
+            return item.date;
+        }
+    });
+    const updatesCounts = updatesData.map(item => item.count);
+
+    const updatesCtx = document.getElementById('updatesChart').getContext('2d');
+    new Chart(updatesCtx, {
+        type: 'line',
+        data: {
+            labels: updatesLabels,
+            datasets: [{
+                label: 'Total Updates',
+                data: updatesCounts,
+                borderColor: 'rgb(40, 167, 69)',
+                backgroundColor: 'rgba(40, 167, 69, 0.1)',
+                tension: 0.1,
+                fill: true
+            }]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+                legend: {
+                    display: true
+                },
+                tooltip: {
+                    callbacks: {
+                        label: function(context) {
+                            return 'Total Updates: ' + context.parsed.y.toLocaleString();
+                        }
+                    }
+                }
+            },
+            scales: {
+                y: {
+                    beginAtZero: true,
+                    ticks: {
+                        callback: function(value) {
+                            return value.toLocaleString();
+                        }
+                    }
+                }
+            }
+        }
+    });
+
+    // Status distribution chart
+    const statusCtx = document.getElementById('statusChart').getContext('2d');
+    new Chart(statusCtx, {
+        type: 'doughnut',
+        data: {
+            labels: ['Complete', 'Incomplete'],
+            datasets: [{
+                data: [{{ complete_works }}, {{ incomplete_works }}],
+                backgroundColor: [
+                    'rgba(40, 167, 69, 0.8)',
+                    'rgba(255, 193, 7, 0.8)'
+                ],
+                borderColor: [
+                    'rgb(40, 167, 69)',
+                    'rgb(255, 193, 7)'
+                ],
+                borderWidth: 2
+            }]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+                legend: {
+                    position: 'bottom'
+                },
+                tooltip: {
+                    callbacks: {
+                        label: function(context) {
+                            const label = context.label || '';
+                            const value = context.parsed || 0;
+                            const total = context.dataset.data.reduce((a, b) => a + b, 0);
+                            const percentage = ((value / total) * 100).toFixed(1);
+                            return label + ': ' + value.toLocaleString() + ' (' + percentage + '%)';
+                        }
+                    }
+                }
+            }
+        }
+    });
+</script>
 {% endblock %}
 

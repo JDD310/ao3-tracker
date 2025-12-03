@@ -11,6 +11,17 @@ from fastapi.staticfiles import StaticFiles
 from ao3tracker import routes_api, routes_html
 from ao3tracker.db import init_db
 
+# Import recommendations routes with error handling
+try:
+    from ao3tracker import routes_recommendations
+    RECOMMENDATIONS_ROUTES_AVAILABLE = True
+except Exception as e:
+    print(f"Warning: Could not import recommendations routes: {e}")
+    import traceback
+    traceback.print_exc()
+    RECOMMENDATIONS_ROUTES_AVAILABLE = False
+    routes_recommendations = None
+
 logger = logging.getLogger(__name__)
 
 # Import downloader routes with error handling
@@ -56,6 +67,16 @@ init_db()
 app.include_router(routes_html.router)
 app.include_router(routes_api.router)
 
+# Register recommendations router if available
+if RECOMMENDATIONS_ROUTES_AVAILABLE and routes_recommendations:
+    try:
+        app.include_router(routes_recommendations.router)
+        print("✓ Recommendations routes registered successfully")
+    except Exception as e:
+        print(f"Warning: Failed to register recommendations routes: {e}")
+        import traceback
+        traceback.print_exc()
+
 
 async def run_imap_ingestion():
     """Run IMAP ingestion in a thread pool."""
@@ -85,12 +106,34 @@ async def periodic_imap_ingestion():
         await asyncio.sleep(15 * 60)
 
 
+async def run_auto_discovery_task():
+    """Background task that runs automatic discovery periodically."""
+    # Wait before first run to let the server start up
+    await asyncio.sleep(300)  # 5 minutes
+    
+    while True:
+        try:
+            from ao3tracker.recommendation.auto_discovery import run_auto_discovery
+            logger.info("Running automatic discovery...")
+            result = await asyncio.to_thread(run_auto_discovery, user_id=1, max_total_works=50)
+            logger.info(f"Auto-discovery completed: {result.get('works_scraped', 0)} works added")
+        except Exception as e:
+            logger.error(f"Error in auto-discovery task: {e}", exc_info=True)
+        
+        # Run every 6 hours
+        await asyncio.sleep(6 * 60 * 60)
+
+
 @app.on_event("startup")
 async def startup_event():
     """Start background tasks when the application starts."""
     # Start the periodic IMAP ingestion task
     asyncio.create_task(periodic_imap_ingestion())
     logger.info("Started periodic IMAP ingestion task (runs every 15 minutes)")
+    
+    # Start automatic discovery task
+    asyncio.create_task(run_auto_discovery_task())
+    logger.info("Started automatic discovery task (runs every 6 hours)")
 
 # Set up templates for downloader (always available)
 from fastapi.templating import Jinja2Templates

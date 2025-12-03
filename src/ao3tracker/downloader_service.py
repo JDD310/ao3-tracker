@@ -397,10 +397,6 @@ async def execute_job(job_id: int, background_tasks: BackgroundTasks) -> None:
                     progress_callback=lambda msg: progress_callback.update(msg),
                 )
             
-            # Clear password after use
-            if password:
-                password = None
-            
             stats = await asyncio.to_thread(_scrape)
             result = {
                 "success": True,
@@ -410,6 +406,49 @@ async def execute_job(job_id: int, background_tasks: BackgroundTasks) -> None:
                 "errors": stats["errors"],
                 "message": f"Processed {stats['processed']} URLs: {stats['inserted']} inserted, {stats['updated']} updated, {len(stats['errors'])} errors",
             }
+            # Clear password from memory
+            if password:
+                password = None
+        
+        elif job_type == "scrape_subscriptions":
+            from ao3tracker.scrape_works import scrape_subscriptions_from_ao3
+            import asyncio
+            
+            if not params.get("username"):
+                raise ValueError("Username parameter is required")
+            
+            # Decrypt password if present
+            password = params.get("password")
+            if password:
+                from ao3tracker.password_utils import decrypt_password
+                try:
+                    password = decrypt_password(password)
+                except Exception:
+                    password = None
+            
+            if not password:
+                raise ValueError("Password is required for subscription scraping")
+            
+            # Run scraping in thread pool with progress callback
+            def _scrape_subs():
+                return scrape_subscriptions_from_ao3(
+                    username=params["username"],
+                    password=password,
+                    progress_callback=lambda msg: progress_callback.update(msg),
+                    auto_subscribe=params.get("auto_subscribe", True),
+                )
+            
+            subs_result = await asyncio.to_thread(_scrape_subs)
+            result = {
+                "success": True,
+                "urls_found": len(subs_result.get("urls_found", [])),
+                "works_scraped": subs_result.get("works_scraped", 0),
+                "errors": subs_result.get("errors", []),
+                "message": f"Found {len(subs_result.get('urls_found', []))} subscribed works, scraped {subs_result.get('works_scraped', 0)} works",
+            }
+            # Clear password from memory
+            if password:
+                password = None
         
         else:
             raise ValueError(f"Unknown job type: {job_type}")

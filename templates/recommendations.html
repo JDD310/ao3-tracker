@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+
+{% block title %}Recommendations - AO3 Tracker{% endblock %}
+
+{% block content %}
+<div class="recommendations-page">
+    <h1>Recommendations</h1>
+    
+    <div class="filters">
+        <label>
+            Fandom:
+            <input type="text" id="fandom-filter" placeholder="Filter by fandom">
+        </label>
+        <label>
+            Rating:
+            <select id="rating-filter">
+                <option value="">All</option>
+                <option value="General Audiences">General Audiences</option>
+                <option value="Teen And Up Audiences">Teen And Up Audiences</option>
+                <option value="Mature">Mature</option>
+                <option value="Explicit">Explicit</option>
+                <option value="Not Rated">Not Rated</option>
+            </select>
+        </label>
+        <label>
+            <input type="checkbox" id="complete-only"> Complete works only
+        </label>
+        <label>
+            Min word count:
+            <input type="number" id="min-words" min="0">
+        </label>
+        <label>
+            Max word count:
+            <input type="number" id="max-words" min="0">
+        </label>
+        <button onclick="loadRecommendations()">Apply Filters</button>
+        <button onclick="discoverNewWorks()" style="background-color: #28a745; margin-left: 10px;">
+            🔍 Discover New Works
+        </button>
+        <button onclick="runAutoDiscovery()" style="background-color: #17a2b8; margin-left: 10px;">
+            🤖 Auto-Discover & Scrape
+        </button>
+    </div>
+    
+    <div id="discover-login-section" style="display: none; margin-bottom: 20px; padding: 15px; background: #e7f3ff; border-radius: 5px; border-left: 4px solid #007bff;">
+        <h3 style="margin-top: 0;">Login to AO3 (for locked works)</h3>
+        <label>
+            <input type="checkbox" id="enable-login" onchange="toggleLoginFields()">
+            Enable login to scrape locked works
+        </label>
+        <div id="login-fields" style="display: none; margin-top: 10px;">
+            <label style="display: block; margin-bottom: 8px;">
+                Username:
+                <input type="text" id="ao3-username" placeholder="AO3 username" style="margin-left: 8px; padding: 6px 10px; border: 1px solid #ced4da; border-radius: 4px; width: 200px;">
+            </label>
+            <label style="display: block; margin-bottom: 8px;">
+                Password:
+                <input type="password" id="ao3-password" placeholder="AO3 password" style="margin-left: 8px; padding: 6px 10px; border: 1px solid #ced4da; border-radius: 4px; width: 200px;">
+            </label>
+            <p style="font-size: 0.85em; color: #6c757d; margin: 5px 0;">
+                ⚠️ Credentials are sent to the server but not stored. They're only used for this discovery session.
+            </p>
+        </div>
+    </div>
+    
+    <div id="loading" style="display: none;">Loading recommendations...</div>
+    <div id="discovering" style="display: none;">
+        <p>🔍 Discovering new works from AO3 based on your preferences...</p>
+        <p id="discover-status"></p>
+    </div>
+    
+    <script>
+        // Show login section when page loads
+        document.addEventListener('DOMContentLoaded', function() {
+            document.getElementById('discover-login-section').style.display = 'block';
+        });
+    </script>
+    <div id="error" style="display: none; color: red;"></div>
+    
+    <div id="recommendations-list">
+        <!-- Recommendations will be loaded here -->
+    </div>
+    
+    <div id="empty-state" style="display: none;">
+        <p>No recommendations available yet. Start reading and interacting with works to get personalized recommendations!</p>
+    </div>
+</div>
+
+<script src="/static/recommendations.js"></script>
+<script>
+    // Ensure recommendations load even if DOMContentLoaded already fired
+    if (document.readyState === 'complete' || document.readyState === 'interactive') {
+        console.log('[Recommendations] Page already loaded, triggering loadRecommendations');
+        if (typeof loadRecommendations === 'function') {
+            loadRecommendations();
+        } else {
+            console.warn('[Recommendations] loadRecommendations function not found yet, waiting...');
+            setTimeout(function() {
+                if (typeof loadRecommendations === 'function') {
+                    loadRecommendations();
+                } else {
+                    console.error('[Recommendations] loadRecommendations function still not found');
+                }
+            }, 100);
+        }
+    }
+</script>
+{% endblock %}
+

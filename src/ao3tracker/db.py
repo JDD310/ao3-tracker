@@ -147,6 +147,40 @@ def init_db():
         )
     """)
 
+    # Interactions table for recommendation system
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS interactions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER DEFAULT 1,
+            work_id INTEGER NOT NULL,
+            subscribed INTEGER DEFAULT 0,
+            bookmarked INTEGER DEFAULT 0,
+            left_kudos INTEGER DEFAULT 0,
+            view_count INTEGER DEFAULT 0,
+            rating INTEGER DEFAULT NULL,
+            dropped INTEGER DEFAULT 0,
+            last_viewed_at TEXT,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (work_id) REFERENCES works (id),
+            UNIQUE(user_id, work_id)
+        )
+    """)
+    
+    # Add rating column if it doesn't exist (for existing databases)
+    cur.execute("""
+        SELECT COUNT(*) FROM pragma_table_info('interactions') WHERE name='rating'
+    """)
+    if cur.fetchone()[0] == 0:
+        cur.execute("ALTER TABLE interactions ADD COLUMN rating INTEGER DEFAULT NULL")
+    
+    # Add dropped column if it doesn't exist (for existing databases)
+    cur.execute("""
+        SELECT COUNT(*) FROM pragma_table_info('interactions') WHERE name='dropped'
+    """)
+    if cur.fetchone()[0] == 0:
+        cur.execute("ALTER TABLE interactions ADD COLUMN dropped INTEGER DEFAULT 0")
+
     conn.commit()
     conn.close()
     
@@ -486,3 +520,251 @@ def get_last_ingestion_time(conn: sqlite3.Connection) -> Optional[str]:
         LIMIT 1
     """).fetchone()
     return row[0] if row else None
+
+
+# ============================================================================
+# Interaction tracking functions for recommendations
+# ============================================================================
+
+def get_or_create_interaction(conn: sqlite3.Connection, user_id: int, work_id: int) -> dict:
+    """Get existing interaction or create a new one.
+    
+    Returns:
+        Interaction dict with all fields
+    """
+    cur = conn.cursor()
+    
+    # Check if interaction exists
+    row = cur.execute("""
+        SELECT id, user_id, work_id, subscribed, bookmarked, left_kudos,
+               view_count, rating, dropped, last_viewed_at, created_at, updated_at
+        FROM interactions
+        WHERE user_id = ? AND work_id = ?
+    """, (user_id, work_id)).fetchone()
+    
+    if row:
+        return dict(row)
+    
+    # Create new interaction
+    from datetime import datetime
+    now_str = datetime.utcnow().isoformat()
+    
+    cur.execute("""
+        INSERT INTO interactions (user_id, work_id, created_at, updated_at)
+        VALUES (?, ?, ?, ?)
+    """, (user_id, work_id, now_str, now_str))
+    
+    conn.commit()
+    
+    # Return the newly created interaction
+    row = cur.execute("""
+        SELECT id, user_id, work_id, subscribed, bookmarked, left_kudos,
+               view_count, rating, dropped, last_viewed_at, created_at, updated_at
+        FROM interactions
+        WHERE user_id = ? AND work_id = ?
+    """, (user_id, work_id)).fetchone()
+    
+    return dict(row)
+
+
+def update_interaction(
+    conn: sqlite3.Connection,
+    user_id: int,
+    work_id: int,
+    subscribed: Optional[bool] = None,
+    bookmarked: Optional[bool] = None,
+    left_kudos: Optional[bool] = None,
+    increment_view: bool = False,
+    rating: Optional[int] = None,
+    dropped: Optional[bool] = None,
+) -> None:
+    """Update interaction record.
+    
+    Args:
+        conn: Database connection
+        user_id: User ID
+        work_id: Work ID
+        subscribed: Set subscription status (None to leave unchanged)
+        bookmarked: Set bookmark status (None to leave unchanged)
+        left_kudos: Set kudos status (None to leave unchanged)
+        increment_view: If True, increment view_count and update last_viewed_at
+    """
+    from datetime import datetime
+    cur = conn.cursor()
+    
+    # Ensure interaction exists
+    get_or_create_interaction(conn, user_id, work_id)
+    
+    # Build update query dynamically
+    updates = []
+    params = []
+    
+    if subscribed is not None:
+        updates.append("subscribed = ?")
+        params.append(1 if subscribed else 0)
+    
+    if bookmarked is not None:
+        updates.append("bookmarked = ?")
+        params.append(1 if bookmarked else 0)
+    
+    if left_kudos is not None:
+        updates.append("left_kudos = ?")
+        params.append(1 if left_kudos else 0)
+    
+    if increment_view:
+        updates.append("view_count = view_count + 1")
+        updates.append("last_viewed_at = ?")
+        params.append(datetime.utcnow().isoformat())
+    
+    if rating is not None:
+        # Validate rating is between 1 and 5
+        if rating < 1 or rating > 5:
+            raise ValueError("Rating must be between 1 and 5")
+        updates.append("rating = ?")
+        params.append(rating)
+        # If rating is set, clear dropped status (can't be both)
+        if dropped is None:
+            updates.append("dropped = 0")
+    
+    if dropped is not None:
+        updates.append("dropped = ?")
+        params.append(1 if dropped else 0)
+        # If dropped is set to True, clear rating (can't be both)
+        if dropped and rating is None:
+            updates.append("rating = NULL")
+    
+    if updates:
+        updates.append("updated_at = ?")
+        params.append(datetime.utcnow().isoformat())
+        params.extend([user_id, work_id])
+        
+        query = f"""
+            UPDATE interactions
+            SET {', '.join(updates)}
+            WHERE user_id = ? AND work_id = ?
+        """
+        cur.execute(query, params)
+        conn.commit()
+
+
+def get_user_interactions(conn: sqlite3.Connection, user_id: int) -> list[dict]:
+    """Get all interactions for a user.
+    
+    Returns:
+        List of interaction dicts
+    """
+    cur = conn.cursor()
+    rows = cur.execute("""
+        SELECT id, user_id, work_id, subscribed, bookmarked, left_kudos,
+               view_count, rating, dropped, last_viewed_at, created_at, updated_at
+        FROM interactions
+        WHERE user_id = ?
+        ORDER BY updated_at DESC
+    """, (user_id,)).fetchall()
+    
+    return [dict(row) for row in rows]
+
+
+def compute_preference_score(interaction: dict) -> float:
+    """Compute a preference score from interaction data.
+    
+    Scoring formula:
+    - rating: +rating * 1.5 (1-5 stars = 1.5 to 7.5 points)
+      Note: Even 1 star means they read it, which is better than nothing
+    - subscribed: +2.0
+    - bookmarked: +1.5
+    - left_kudos: +1.0
+    - view_count: +0.1 per view (capped at 5.0)
+    - dropped: -5.0 (strong negative signal - didn't finish)
+    
+    Returns:
+        Preference score (can be negative if dropped)
+    """
+    # If dropped, return strong negative score
+    if interaction.get('dropped', 0):
+        return -5.0
+    
+    score = 0.0
+    
+    # Rating is the strongest signal (1-5 stars)
+    # Even 1 star means they read it, which is valuable
+    rating = interaction.get('rating')
+    if rating is not None:
+        score += rating * 1.5  # 1 star = 1.5, 5 stars = 7.5
+    
+    if interaction.get('subscribed', 0):
+        score += 2.0
+    
+    if interaction.get('bookmarked', 0):
+        score += 1.5
+    
+    if interaction.get('left_kudos', 0):
+        score += 1.0
+    
+    view_count = interaction.get('view_count', 0) or 0
+    view_score = min(view_count * 0.1, 5.0)  # Cap at 5.0
+    score += view_score
+    
+    return score
+
+
+def get_fandoms_with_counts(conn: sqlite3.Connection) -> list[tuple[str, int]]:
+    """Get all fandoms with their work counts, ordered by count descending.
+    
+    Since fandoms are stored as comma-separated strings, this function
+    parses them and counts occurrences.
+    
+    Returns:
+        List of (fandom, count) tuples, sorted by count descending
+    """
+    from collections import Counter
+    
+    cur = conn.cursor()
+    
+    # Get all fandoms from works
+    rows = cur.execute("""
+        SELECT fandoms FROM works WHERE fandoms IS NOT NULL AND fandoms != ''
+    """).fetchall()
+    
+    fandoms_counter = Counter()
+    
+    for row in rows:
+        fandoms_str = row[0]
+        if fandoms_str:
+            # Split by comma and strip whitespace
+            fandoms = [f.strip() for f in fandoms_str.split(',') if f.strip()]
+            for fandom in fandoms:
+                fandoms_counter[fandom] += 1
+    
+    # Return as list of tuples sorted by count descending
+    return fandoms_counter.most_common()
+
+
+def delete_work(conn: sqlite3.Connection, work_id: int) -> bool:
+    """Delete a work and all associated data (updates, interactions).
+    
+    Args:
+        conn: Database connection
+        work_id: ID of the work to delete
+    
+    Returns:
+        True if work was deleted, False if work not found
+    """
+    cur = conn.cursor()
+    
+    # Verify work exists
+    work_row = cur.execute("SELECT id FROM works WHERE id = ?", (work_id,)).fetchone()
+    if work_row is None:
+        return False
+    
+    # Delete all updates for this work
+    cur.execute("DELETE FROM updates WHERE work_id = ?", (work_id,))
+    
+    # Delete all interactions for this work
+    cur.execute("DELETE FROM interactions WHERE work_id = ?", (work_id,))
+    
+    # Delete the work itself
+    cur.execute("DELETE FROM works WHERE id = ?", (work_id,))
+    
+    conn.commit()
+    return True

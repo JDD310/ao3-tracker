@@ -34,6 +34,25 @@
             </select>
         </div>
         <div>
+            <label for="fandom">Fandom:</label>
+            <select id="fandom" name="fandom">
+                <option value="">All Fandoms</option>
+                {% for fandom_name, count in fandoms_with_counts %}
+                <option value="{{ fandom_name }}" {% if fandom == fandom_name %}selected{% endif %}>
+                    {{ fandom_name }} ({{ count }})
+                </option>
+                {% endfor %}
+            </select>
+        </div>
+        <div>
+            <label for="subscribed">Subscription:</label>
+            <select id="subscribed" name="subscribed">
+                <option value="" {% if not subscribed %}selected{% endif %}>All Works</option>
+                <option value="true" {% if subscribed == 'true' %}selected{% endif %}>Subscribed</option>
+                <option value="false" {% if subscribed == 'false' %}selected{% endif %}>Not Subscribed</option>
+            </select>
+        </div>
+        <div>
             <button type="submit">Filter</button>
             <a href="/works" style="margin-left: 10px;">Clear</a>
         </div>
@@ -96,13 +115,13 @@
 {% if total_pages > 1 %}
 <div style="margin-top: 20px; text-align: center;">
     {% if page > 1 %}
-        <a href="?page={{ page - 1 }}&author={{ author }}&filter={{ filter }}&sort={{ sort }}">← Previous</a>
+        <a href="?page={{ page - 1 }}&author={{ author }}&filter={{ filter }}&sort={{ sort }}{% if fandom %}&fandom={{ fandom|urlencode }}{% endif %}{% if subscribed %}&subscribed={{ subscribed }}{% endif %}">← Previous</a>
     {% endif %}
     
     <span style="margin: 0 20px;">Page {{ page }} of {{ total_pages }}</span>
     
     {% if page < total_pages %}
-        <a href="?page={{ page + 1 }}&author={{ author }}&filter={{ filter }}&sort={{ sort }}">Next →</a>
+        <a href="?page={{ page + 1 }}&author={{ author }}&filter={{ filter }}&sort={{ sort }}{% if fandom %}&fandom={{ fandom|urlencode }}{% endif %}{% if subscribed %}&subscribed={{ subscribed }}{% endif %}">Next →</a>
     {% endif %}
 </div>
 {% endif %}

@@ -20,6 +20,29 @@
         </form>
     </p>
     {% endif %}
+    <p style="margin-top: 15px;">
+        <form method="post" action="/works/{{ work.id }}/delete" style="display: inline;" id="delete-form">
+            <button type="submit" onclick="return confirmDelete()" style="padding: 8px 16px; background-color: #dc3545; color: white; border: none; border-radius: 4px; cursor: pointer;">
+                Delete Work
+            </button>
+        </form>
+    </p>
+</div>
+
+<h2>Your Rating</h2>
+<div id="rating-section" style="margin-bottom: 20px;">
+    <div class="star-rating">
+        <span class="star" data-rating="1">★</span>
+        <span class="star" data-rating="2">★</span>
+        <span class="star" data-rating="3">★</span>
+        <span class="star" data-rating="4">★</span>
+        <span class="star" data-rating="5">★</span>
+    </div>
+    <p id="rating-status"></p>
+    <button id="dropped-button" onclick="markDropped()" style="margin-top: 10px; padding: 8px 16px; background-color: #dc3545; color: white; border: none; border-radius: 4px; cursor: pointer;">
+        Mark as Dropped (Didn't Finish)
+    </button>
+    <p id="dropped-status" style="color: #dc3545; font-size: 0.9em; margin-top: 5px;"></p>
 </div>
 
 <h2>Statistics</h2>
@@ -166,5 +189,145 @@
     });
 </script>
 {% endif %}
+
+<script>
+    const workId = {{ work.id }};
+    const userId = 1;
+    
+    // Load current rating
+    (async function() {
+        try {
+            const response = await fetch(`/api/v1/interactions/${workId}?user_id=${userId}`);
+            const data = await response.json();
+            
+            if (data.interaction) {
+                if (data.interaction.rating) {
+                    const rating = data.interaction.rating;
+                    updateStarDisplay(rating);
+                    document.getElementById('rating-status').textContent = `You rated this ${rating} star${rating !== 1 ? 's' : ''}`;
+                }
+                if (data.interaction.dropped) {
+                    document.getElementById('dropped-button').textContent = 'Marked as Dropped';
+                    document.getElementById('dropped-button').disabled = true;
+                    document.getElementById('dropped-status').textContent = 'You marked this work as dropped (didn\'t finish)';
+                }
+            }
+        } catch (error) {
+            console.error('Error loading rating:', error);
+        }
+    })();
+    
+    async function markDropped() {
+        try {
+            const response = await fetch('/api/v1/interactions/dropped', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({
+                    user_id: userId,
+                    work_id: workId
+                })
+            });
+            
+            if (response.ok) {
+                document.getElementById('dropped-button').textContent = 'Marked as Dropped';
+                document.getElementById('dropped-button').disabled = true;
+                document.getElementById('dropped-status').textContent = 'Work marked as dropped. This will help improve your recommendations.';
+                // Clear rating if set (can't be both)
+                currentRating = 0;
+                updateStarDisplay(0);
+                document.getElementById('rating-status').textContent = '';
+            } else {
+                const error = await response.json();
+                document.getElementById('dropped-status').textContent = `Error: ${error.detail || 'Failed to mark as dropped'}`;
+            }
+        } catch (error) {
+            document.getElementById('dropped-status').textContent = `Error: ${error.message}`;
+        }
+    }
+    
+    // Star rating functionality
+    const stars = document.querySelectorAll('.star');
+    let currentRating = 0;
+    let hoverRating = 0;
+    
+    function updateStarDisplay(rating) {
+        stars.forEach((star, index) => {
+            const starRating = index + 1;
+            if (starRating <= rating) {
+                star.style.color = '#ffc107'; // Gold/yellow for filled stars
+                star.classList.add('active');
+            } else {
+                star.style.color = '#ddd'; // Gray for empty stars
+                star.classList.remove('active');
+            }
+        });
+    }
+    
+    stars.forEach(star => {
+        star.addEventListener('mouseenter', function() {
+            hoverRating = parseInt(this.dataset.rating);
+            updateStarDisplay(hoverRating);
+        });
+        
+        star.addEventListener('mouseleave', function() {
+            updateStarDisplay(currentRating);
+        });
+        
+        star.addEventListener('click', async function() {
+            const rating = parseInt(this.dataset.rating);
+            currentRating = rating;
+            updateStarDisplay(rating);
+            
+            try {
+                const response = await fetch('/api/v1/interactions/rating', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({
+                        user_id: userId,
+                        work_id: workId,
+                        rating: rating
+                    })
+                });
+                
+                if (response.ok) {
+                    document.getElementById('rating-status').textContent = 
+                        `Rating saved: ${rating} star${rating !== 1 ? 's' : ''}`;
+                    // Clear dropped status if it was set
+                    document.getElementById('dropped-button').textContent = 'Mark as Dropped (Didn\'t Finish)';
+                    document.getElementById('dropped-button').disabled = false;
+                    document.getElementById('dropped-status').textContent = '';
+                } else {
+                    const error = await response.json();
+                    document.getElementById('rating-status').textContent = 
+                        `Error: ${error.detail || 'Failed to save rating'}`;
+                    document.getElementById('rating-status').style.color = '#dc3545';
+                }
+            } catch (error) {
+                document.getElementById('rating-status').textContent = 
+                    `Error: ${error.message}`;
+                document.getElementById('rating-status').style.color = '#dc3545';
+            }
+        });
+    });
+    
+    // Auto-track view when page loads
+    (async function() {
+        try {
+            await fetch('/api/v1/interactions/view', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({user_id: userId, work_id: workId})
+            });
+        } catch (error) {
+            console.error('Error tracking view:', error);
+        }
+    })();
+    
+    // Confirm delete action
+    function confirmDelete() {
+        const workTitle = {{ work.title|tojson }};
+        return confirm(`Are you sure you want to delete "${workTitle}"?\n\nThis will permanently delete:\n- The work\n- All updates\n- All interaction data\n\nThis action cannot be undone.`);
+    }
+</script>
 {% endblock %}
 

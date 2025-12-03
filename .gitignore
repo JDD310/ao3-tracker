@@ -1,17 +1,60 @@
-oauth.txt
+# Python
 venv/
-*.pyc
 __pycache__/
-credentials.json
-token.json
+*.py[cod]
+*$py.class
+*.so
+.Python
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+*.pkl
+*.pickle
+
+# Database files
 *.db
-projectoutline.txt
-INTEGRATION_PLAN.md
-ds.store
-.DS_Store
-worktrees.json
-ao3downloader
-AO3DOWNLOADER_INTEGRATION_PLAN.md
+*.sqlite
+*.sqlite3
+
+# Logs
 logs/
 *.log
+
+# Environment and credentials
+.env
+.env.local
+oauth.txt
+credentials.json
+token.json
+
+# Data files
 data.json
+data/
+downloads/
+
+# IDE and OS
+.DS_Store
+ds.store
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Project-specific
+projectoutline.txt
+INTEGRATION_PLAN.md
+AO3DOWNLOADER_INTEGRATION_PLAN.md
+worktrees.json
+ao3downloader
+
+# Web/Astro (for site/ directory)
+node_modules/
+.astro/
+dist/
+.output/
+.cache/

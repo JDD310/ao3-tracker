@@ -3,9 +3,14 @@ from __future__ import annotations
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-from ao3tracker.db import get_connection, mark_updates_as_read
+from ao3tracker.db import (
+    get_connection,
+    mark_updates_as_read,
+    update_interaction,
+    get_user_interactions,
+)
 from ao3tracker.models import (
     Update,
     UpdateWithWork,
@@ -291,4 +296,212 @@ async def api_scrape_works_from_urls(request: ScrapeRequest):
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error during scraping: {str(e)}")
+
+
+# ============================================================================
+# Interaction tracking endpoints for recommendations
+# ============================================================================
+
+class InteractionRequest(BaseModel):
+    """Request model for interaction tracking."""
+    user_id: int = 1
+    work_id: int
+
+
+class SubscribeRequest(BaseModel):
+    """Request model for subscription tracking."""
+    user_id: int = 1
+    work_id: int
+    subscribed: bool = True
+
+
+class BookmarkRequest(BaseModel):
+    """Request model for bookmark tracking."""
+    user_id: int = 1
+    work_id: int
+    bookmarked: bool = True
+
+
+class RatingRequest(BaseModel):
+    """Request model for rating tracking."""
+    user_id: int = 1
+    work_id: int
+    rating: int = Field(ge=1, le=5, description="Rating from 1 to 5 stars")
+
+
+@router.post("/interactions/view")
+async def track_view(request: InteractionRequest):
+    """Record that a user viewed a work."""
+    conn = get_connection()
+    cur = conn.cursor()
+    
+    # Verify work exists
+    work_row = cur.execute("SELECT id FROM works WHERE id = ?", (request.work_id,)).fetchone()
+    if work_row is None:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Work not found")
+    
+    update_interaction(
+        conn=conn,
+        user_id=request.user_id,
+        work_id=request.work_id,
+        increment_view=True,
+    )
+    conn.close()
+    
+    return {"status": "success", "message": f"View tracked for work {request.work_id}"}
+
+
+@router.post("/interactions/subscribe")
+async def track_subscribe(request: SubscribeRequest):
+    """Record subscription status."""
+    conn = get_connection()
+    cur = conn.cursor()
+    
+    # Verify work exists
+    work_row = cur.execute("SELECT id FROM works WHERE id = ?", (request.work_id,)).fetchone()
+    if work_row is None:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Work not found")
+    
+    update_interaction(
+        conn=conn,
+        user_id=request.user_id,
+        work_id=request.work_id,
+        subscribed=request.subscribed,
+    )
+    conn.close()
+    
+    action = "subscribed to" if request.subscribed else "unsubscribed from"
+    return {"status": "success", "message": f"User {action} work {request.work_id}"}
+
+
+@router.post("/interactions/bookmark")
+async def track_bookmark(request: BookmarkRequest):
+    """Record bookmark status."""
+    conn = get_connection()
+    cur = conn.cursor()
+    
+    # Verify work exists
+    work_row = cur.execute("SELECT id FROM works WHERE id = ?", (request.work_id,)).fetchone()
+    if work_row is None:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Work not found")
+    
+    update_interaction(
+        conn=conn,
+        user_id=request.user_id,
+        work_id=request.work_id,
+        bookmarked=request.bookmarked,
+    )
+    conn.close()
+    
+    action = "bookmarked" if request.bookmarked else "unbookmarked"
+    return {"status": "success", "message": f"User {action} work {request.work_id}"}
+
+
+@router.post("/interactions/kudos")
+async def track_kudos(request: InteractionRequest):
+    """Record that user left kudos."""
+    conn = get_connection()
+    cur = conn.cursor()
+    
+    # Verify work exists
+    work_row = cur.execute("SELECT id FROM works WHERE id = ?", (request.work_id,)).fetchone()
+    if work_row is None:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Work not found")
+    
+    update_interaction(
+        conn=conn,
+        user_id=request.user_id,
+        work_id=request.work_id,
+        left_kudos=True,
+    )
+    conn.close()
+    
+    return {"status": "success", "message": f"Kudos tracked for work {request.work_id}"}
+
+
+@router.post("/interactions/rating")
+async def track_rating(request: RatingRequest):
+    """Record user rating for a work (1-5 stars)."""
+    conn = get_connection()
+    cur = conn.cursor()
+    
+    # Verify work exists
+    work_row = cur.execute("SELECT id FROM works WHERE id = ?", (request.work_id,)).fetchone()
+    if work_row is None:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Work not found")
+    
+    # Validate rating
+    if request.rating < 1 or request.rating > 5:
+        conn.close()
+        raise HTTPException(status_code=400, detail="Rating must be between 1 and 5")
+    
+    update_interaction(
+        conn=conn,
+        user_id=request.user_id,
+        work_id=request.work_id,
+        rating=request.rating,
+        dropped=False,  # Clear dropped status when rating is set
+    )
+    conn.close()
+    
+    return {"status": "success", "message": f"Rating of {request.rating} stars recorded for work {request.work_id}"}
+
+
+@router.get("/interactions")
+async def get_interactions(user_id: int = Query(1, description="User ID")):
+    """Get all interactions for a user."""
+    conn = get_connection()
+    interactions = get_user_interactions(conn, user_id)
+    conn.close()
+    
+    return {"interactions": interactions, "count": len(interactions)}
+
+
+@router.post("/interactions/dropped")
+async def track_dropped(request: InteractionRequest):
+    """Record that user dropped (didn't finish) a work."""
+    conn = get_connection()
+    cur = conn.cursor()
+    
+    # Verify work exists
+    work_row = cur.execute("SELECT id FROM works WHERE id = ?", (request.work_id,)).fetchone()
+    if work_row is None:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Work not found")
+    
+    update_interaction(
+        conn=conn,
+        user_id=request.user_id,
+        work_id=request.work_id,
+        dropped=True,
+    )
+    conn.close()
+    
+    return {"status": "success", "message": f"Work {request.work_id} marked as dropped"}
+
+
+@router.get("/interactions/{work_id}")
+async def get_work_interaction(work_id: int, user_id: int = Query(1, description="User ID")):
+    """Get interaction data for a specific work."""
+    conn = get_connection()
+    cur = conn.cursor()
+    
+    row = cur.execute("""
+        SELECT id, user_id, work_id, subscribed, bookmarked, left_kudos,
+               view_count, rating, dropped, last_viewed_at, created_at, updated_at
+        FROM interactions
+        WHERE user_id = ? AND work_id = ?
+    """, (user_id, work_id)).fetchone()
+    
+    conn.close()
+    
+    if row:
+        return {"interaction": dict(row)}
+    else:
+        return {"interaction": None}
 

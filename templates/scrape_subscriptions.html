@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+
+{% block title %}AO3 Tracker – Scrape Subscriptions{% endblock %}
+
+{% block content %}
+<h1>Scrape Subscriptions from AO3</h1>
+
+<p>This will fetch all works from your AO3 subscriptions page and add them to the database. All works will automatically be marked as subscribed.</p>
+
+{% if error %}
+<div style="padding: 15px; background-color: #fee; border: 1px solid #fcc; border-radius: 6px; margin-bottom: 20px; color: #c00;">
+    <strong>Error:</strong> {{ error }}
+</div>
+{% endif %}
+
+<form method="post" action="/works/scrape-subscriptions" style="margin-bottom: 20px;">
+    <div style="margin-bottom: 15px;">
+        <label for="username" style="display: block; margin-bottom: 5px; font-weight: bold;">
+            AO3 Username:
+        </label>
+        <input 
+            type="text" 
+            id="username" 
+            name="username" 
+            style="width: 100%; max-width: 400px; padding: 8px;" 
+            placeholder="Your AO3 username"
+            required
+        >
+    </div>
+    
+    <div style="margin-bottom: 15px;">
+        <label for="password" style="display: block; margin-bottom: 5px; font-weight: bold;">
+            AO3 Password:
+        </label>
+        <input 
+            type="password" 
+            id="password" 
+            name="password" 
+            style="width: 100%; max-width: 400px; padding: 8px;" 
+            placeholder="Your AO3 password"
+            required
+        >
+        <p style="font-size: 0.9em; color: #666; margin-top: 5px;">
+            Password is encrypted in memory and never stored. It will be cleared after login.
+        </p>
+    </div>
+    
+    <div style="margin-bottom: 15px;">
+        <label>
+            <input type="checkbox" name="auto_subscribe" value="true" checked>
+            Automatically mark all scraped works as subscribed
+        </label>
+    </div>
+    
+    <div>
+        <button type="submit" style="padding: 10px 20px; font-size: 16px;">Scrape Subscriptions</button>
+        <a href="/works/scrape" style="margin-left: 10px;">Or scrape individual URLs</a>
+        <a href="/works" style="margin-left: 10px;">Back to Works</a>
+    </div>
+</form>
+
+<div style="margin-top: 30px; padding: 15px; background-color: #f8f9fa; border-radius: 6px;">
+    <h3>How It Works</h3>
+    <ol>
+        <li>Enter your AO3 username and password</li>
+        <li>The system will log in to your AO3 account</li>
+        <li>It will fetch your subscriptions page at <code>https://archiveofourown.org/users/YOUR_USERNAME/subscriptions</code></li>
+        <li>All subscribed works will be scraped and added to the database</li>
+        <li>Works will be automatically marked as subscribed in the interactions table</li>
+        <li>You can view your subscriptions count on the <a href="/status">Status page</a></li>
+    </ol>
+    
+    <h3 style="margin-top: 20px;">Alternative: Manual Subscription Input</h3>
+    <p>If you prefer not to use automatic scraping, you can:</p>
+    <ol>
+        <li>Go to your <a href="https://archiveofourown.org/users/YOUR_USERNAME/subscriptions" target="_blank">AO3 subscriptions page</a></li>
+        <li>Copy the work URLs from the page</li>
+        <li>Use the <a href="/works/scrape">regular scrape form</a> to add them manually</li>
+        <li>Then mark them as subscribed using the API or by viewing each work</li>
+    </ol>
+</div>
+{% endblock %}
+
