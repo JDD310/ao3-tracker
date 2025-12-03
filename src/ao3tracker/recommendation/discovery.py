@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 from collections import Counter
 from typing import Dict, List, Optional, Set
 from urllib.parse import urlencode
@@ -342,34 +343,70 @@ def discover_works_from_ao3(
             else:
                 page_url += f"?page={page_num}"
             
-            try:
-                print(f"[Discovery] Fetching page {page_num}/{pages_to_check}...")
-                response = session.get(page_url, timeout=30)
-                response.raise_for_status()
-                
-                # Parse work URLs from this page
-                page_urls = parse_ao3_search_results(response.text)
-                print(f"[Discovery] Page {page_num}: Found {len(page_urls)} works")
-                
-                if not page_urls:
-                    # No more results, stop paginating
-                    print(f"[Discovery] No more results on page {page_num}, stopping pagination")
-                    break
-                
-                work_urls.extend(page_urls)
-                
-                # Stop if we have enough works
-                if len(work_urls) >= max_works * 2:  # Get extra to account for filtering
-                    work_urls = work_urls[:max_works * 2]
-                    break
+            # Retry logic with exponential backoff
+            max_retries = 3
+            retry_delay = 2  # Start with 2 seconds
+            success = False
+            
+            for attempt in range(max_retries):
+                try:
+                    print(f"[Discovery] Fetching page {page_num}/{pages_to_check} (attempt {attempt + 1}/{max_retries})...")
+                    # Increased timeout to 60 seconds, with retries
+                    response = session.get(page_url, timeout=60)
+                    response.raise_for_status()
                     
-            except Exception as e:
-                logger.warning(f"Error fetching page {page_num}: {e}")
-                print(f"[Discovery] Error fetching page {page_num}: {e}")
-                # Continue with next page or stop if it's the first page
-                if page_num == 1:
-                    raise
-                break
+                    # Parse work URLs from this page
+                    page_urls = parse_ao3_search_results(response.text)
+                    print(f"[Discovery] Page {page_num}: Found {len(page_urls)} works")
+                    
+                    if not page_urls:
+                        # No more results, stop paginating
+                        print(f"[Discovery] No more results on page {page_num}, stopping pagination")
+                        success = True
+                        break
+                    
+                    work_urls.extend(page_urls)
+                    success = True
+                    
+                    # Stop if we have enough works
+                    if len(work_urls) >= max_works * 2:  # Get extra to account for filtering
+                        work_urls = work_urls[:max_works * 2]
+                        break
+                    
+                    # Small delay between pages to avoid rate limiting
+                    if page_num < pages_to_check:
+                        time.sleep(1)
+                    
+                    break  # Success, exit retry loop
+                        
+                except (requests.exceptions.ReadTimeout, requests.exceptions.Timeout) as e:
+                    if attempt < max_retries - 1:
+                        wait_time = retry_delay * (2 ** attempt)  # Exponential backoff
+                        print(f"[Discovery] Timeout on page {page_num}, retrying in {wait_time} seconds...")
+                        time.sleep(wait_time)
+                    else:
+                        logger.warning(f"Error fetching page {page_num} after {max_retries} attempts: {e}")
+                        print(f"[Discovery] Failed to fetch page {page_num} after {max_retries} attempts: {e}")
+                        # Continue with next page if not first page
+                        if page_num == 1:
+                            raise
+                        break
+                except Exception as e:
+                    logger.warning(f"Error fetching page {page_num}: {e}")
+                    print(f"[Discovery] Error fetching page {page_num}: {e}")
+                    # Continue with next page or stop if it's the first page
+                    if page_num == 1:
+                        raise
+                    break
+            
+            if not success and page_num == 1:
+                # If first page failed completely, raise error
+                raise Exception(f"Failed to fetch first page after {max_retries} attempts")
+            
+            if not success:
+                # Failed to get this page, but we have some results, continue
+                print(f"[Discovery] Skipping page {page_num}, continuing with next page...")
+                continue
         
         # Remove duplicates while preserving order
         seen = set()
