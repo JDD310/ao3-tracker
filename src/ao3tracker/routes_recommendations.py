@@ -4,13 +4,19 @@ from __future__ import annotations
 
 import asyncio
 from typing import Optional
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, BackgroundTasks
 from pydantic import BaseModel
 
 from ao3tracker.recommendation import get_recommendation_service
 from ao3tracker.recommendation.discovery import discover_works_from_ao3, analyze_user_preferences
 from ao3tracker.db import get_connection, update_interaction
 from ao3tracker.scrape_works import scrape_and_store_works
+from ao3tracker.discovery_service import (
+    create_discovery_job,
+    execute_discovery_job,
+    get_job,
+    list_discovery_jobs,
+)
 
 router = APIRouter(prefix="/api/v1", tags=["recommendations"])
 
@@ -137,13 +143,14 @@ async def rebuild_recommendations_model():
 
 @router.post("/recommendations/auto-discover")
 async def trigger_auto_discovery(
+    background_tasks: BackgroundTasks,
     user_id: int = Query(1, description="User ID"),
     max_works: int = Query(50, ge=1, le=200, description="Maximum works to discover and scrape"),
     login: bool = Query(False, description="Login to AO3 for locked works"),
     username: Optional[str] = None,
     password: Optional[str] = None,
 ):
-    """Trigger automatic discovery and scraping of new works.
+    """Trigger automatic discovery and scraping of new works (runs in background).
     
     This will:
     1. Analyze user preferences
@@ -151,29 +158,32 @@ async def trigger_auto_discovery(
     3. Search AO3 for each query
     4. Scrape discovered works and add to database
     5. Rebuild recommendation model
+    
+    Returns immediately with a job ID. Use /api/v1/recommendations/jobs/{job_id} to check status.
     """
     try:
-        from ao3tracker.recommendation.auto_discovery import run_auto_discovery
-        
-        result = await asyncio.to_thread(
-            run_auto_discovery,
-            user_id=user_id,
-            max_total_works=max_works,
-            login=login,
-            username=username,
-            password=password,
+        # Create job
+        job_id = create_discovery_job(
+            "auto_discover_works",
+            {
+                "user_id": user_id,
+                "max_works": max_works,
+                "login": login,
+                "username": username,
+                "password": password,
+            }
         )
         
+        # Start job in background
+        background_tasks.add_task(execute_discovery_job, job_id, background_tasks)
+        
         return {
-            'status': 'success',
-            'message': f"Auto-discovery completed: {result.get('works_scraped', 0)} works added",
-            'searches_run': result.get('searches_run', 0),
-            'works_discovered': result.get('works_discovered', 0),
-            'works_scraped': result.get('works_scraped', 0),
-            'works_failed': result.get('works_failed', 0),
+            'status': 'pending',
+            'job_id': job_id,
+            'message': 'Auto-discovery job started. Use /api/v1/recommendations/jobs/{job_id} to check status.',
         }
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error in auto-discovery: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error starting auto-discovery: {str(e)}")
 
 
 @router.get("/recommendations/preferences")
@@ -200,119 +210,88 @@ class DiscoverRequest(BaseModel):
 
 
 @router.post("/recommendations/discover")
-async def discover_works(request: DiscoverRequest):
-    """Discover new works from AO3 based on user preferences.
+async def discover_works(request: DiscoverRequest, background_tasks: BackgroundTasks):
+    """Discover new works from AO3 based on user preferences (runs in background).
     
     This will:
     1. Analyze user's interaction history
     2. Search AO3 for similar works
     3. Optionally scrape and add discovered works to database
+    
+    Returns immediately with a job ID. Use /api/v1/recommendations/jobs/{job_id} to check status.
     """
     try:
-        # Discover works from AO3
-        result = discover_works_from_ao3(
-            user_id=request.user_id,
-            max_works=request.max_works,
-            login=request.login,
-            username=request.username,
-            password=request.password,
+        # Create job
+        job_id = create_discovery_job(
+            "discover_works",
+            {
+                "user_id": request.user_id,
+                "max_works": request.max_works,
+                "login": request.login,
+                "username": request.username,
+                "password": request.password,
+                "auto_scrape": request.auto_scrape,
+            }
         )
         
-        if 'error' in result:
-            return {
-                'status': 'error',
-                'message': result['error'],
-                'discovered_urls': [],
-                'count': 0,
-            }
-        
-        discovered_urls = result.get('discovered_urls', [])
-        
-        # Optionally scrape discovered works
-        scraped_count = 0
-        failed_urls = []
-        if request.auto_scrape and discovered_urls:
-            print(f"[Discovery] Starting to scrape {len(discovered_urls)} discovered works...")
-            try:
-                # Scrape works one at a time to handle individual failures gracefully
-                for url in discovered_urls:
-                    scrape_result = scrape_and_store_works(
-                        [url],  # Scrape one at a time
-                        force_rescrape=False,
-                        login=request.login,
-                        username=request.username,
-                        password=request.password,
-                    )
-                    
-                    # Check if work was successfully inserted
-                    if scrape_result.get('inserted', 0) > 0:
-                        scraped_count += 1
-                        # Extract work ID for logging
-                        import re
-                        match = re.search(r'/works/(\d+)', url)
-                        work_id = match.group(1) if match else 'unknown'
-                        print(f"[Discovery] ✓ Added work {work_id}")
-                    elif scrape_result.get('errors'):
-                        # Extract work ID for logging
-                        import re
-                        match = re.search(r'/works/(\d+)', url)
-                        work_id = match.group(1) if match else 'unknown'
-                        error_info = scrape_result['errors'][0] if scrape_result['errors'] else {}
-                        error_msg = error_info.get('error', 'Unknown error')
-                        print(f"[Discovery] ✗ Failed to scrape work {work_id}: {error_msg[:100]}")
-                    # Check if there were errors (works that couldn't be scraped)
-                    elif scrape_result.get('errors'):
-                        # These are expected for locked/age-restricted works
-                        error_info = scrape_result['errors'][0] if scrape_result['errors'] else {}
-                        failed_urls.append({
-                            'url': url,
-                            'error': error_info.get('error', 'Unknown error')
-                        })
-                
-                # Rebuild recommendation model if new works were added
-                if scraped_count > 0:
-                    print(f"[Discovery] Rebuilding recommendation model...")
-                    service = get_recommendation_service()
-                    service.rebuild_model()
-                    print(f"[Discovery] Recommendation model rebuilt")
-            except Exception as e:
-                # Log error but don't fail the whole request
-                import logging
-                logging.getLogger(__name__).error(f"Error scraping discovered works: {e}")
-        
-        # Extract just URLs from failed_urls for the response
-        failed_url_list = [f['url'] if isinstance(f, dict) else f for f in failed_urls[:5]]
-        
-        # Log discovery results for debugging
-        import logging
-        logger = logging.getLogger(__name__)
-        logger.info(f"Discovery completed: {len(discovered_urls)} URLs found, "
-                   f"{scraped_count} scraped, {len(failed_urls)} failed")
-        
-        print(f"[Discovery] ========================================")
-        print(f"[Discovery] Discovery Summary:")
-        print(f"[Discovery]   Total discovered: {len(result.get('discovered_urls', []))}")
-        print(f"[Discovery]   New works: {len(discovered_urls)}")
-        print(f"[Discovery]   Successfully scraped: {scraped_count}")
-        print(f"[Discovery]   Failed to scrape: {len(failed_urls)}")
-        if result.get('search_url'):
-            print(f"[Discovery]   Search URL: {result.get('search_url')}")
-        print(f"[Discovery] ========================================")
-        
-        if not discovered_urls and result.get('discovered_urls'):
-            logger.warning(f"All {len(result.get('discovered_urls', []))} discovered works were already in database")
+        # Start job in background
+        background_tasks.add_task(execute_discovery_job, job_id, background_tasks)
         
         return {
-            'status': 'success',
-            'discovered_urls': discovered_urls,
-            'count': len(discovered_urls),
-            'scraped_count': scraped_count,
-            'failed_count': len(failed_urls),
-            'failed_urls': failed_url_list,  # Return first 5 failed URLs for debugging
-            'preferences_used': result.get('preferences_used', {}),
-            'search_url': result.get('search_url'),
-            'total_found': len(result.get('discovered_urls', [])),  # Total before filtering
+            'status': 'pending',
+            'job_id': job_id,
+            'message': 'Discovery job started. Use /api/v1/recommendations/jobs/{job_id} to check status.',
         }
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error discovering works: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error starting discovery: {str(e)}")
+
+
+@router.get("/recommendations/jobs/{job_id}")
+async def get_discovery_job_status(job_id: int):
+    """Get the status of a discovery job."""
+    job = get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    
+    # Only return discovery jobs
+    if job["job_type"] not in ("discover_works", "auto_discover_works"):
+        raise HTTPException(status_code=404, detail="Job not found")
+    
+    return {
+        "job_id": job["id"],
+        "job_type": job["job_type"],
+        "status": job["status"],
+        "progress": job.get("progress_message"),
+        "result": job.get("result"),
+        "error": job.get("error_message"),
+        "created_at": job.get("created_at"),
+        "started_at": job.get("started_at"),
+        "completed_at": job.get("completed_at"),
+    }
+
+
+@router.get("/recommendations/jobs")
+async def list_discovery_jobs_endpoint(
+    limit: int = Query(50, ge=1, le=100, description="Maximum number of jobs to return"),
+    status: Optional[str] = Query(None, description="Filter by status (pending, running, completed, failed, cancelled)"),
+):
+    """List discovery jobs."""
+    jobs = list_discovery_jobs(limit=limit, status=status)
+    return {
+        "jobs": [
+            {
+                "job_id": job["id"],
+                "job_type": job["job_type"],
+                "status": job["status"],
+                "progress": job.get("progress_message"),
+                "result": job.get("result"),
+                "error": job.get("error_message"),
+                "created_at": job.get("created_at"),
+                "started_at": job.get("started_at"),
+                "completed_at": job.get("completed_at"),
+            }
+            for job in jobs
+        ],
+        "count": len(jobs),
+    }
 

@@ -143,6 +143,24 @@ To process AO3 subscription emails:
   - Configure ignore lists
   - View job history and progress
 
+### Recommendations & Discovery
+- **Content-Based Recommendations**: Get personalized work recommendations based on your reading history and preferences
+- **Work Discovery**: Automatically discover new works from AO3 based on your preferences:
+  - Analyzes your interaction history (likes, subscriptions, bookmarks)
+  - Generates search queries based on your favorite fandoms, tags, and authors
+  - Searches AO3 for similar works
+  - Optionally scrapes and adds discovered works to your database
+- **Auto-Discovery**: Automated discovery process that:
+  - Analyzes user preferences from interaction history
+  - Generates multiple search queries
+  - Discovers and scrapes new works in the background
+  - Rebuilds recommendation models automatically
+- **Background Job Processing**: All discovery operations run as background jobs with:
+  - Real-time progress tracking
+  - Job status monitoring
+  - Error handling and retry logic
+  - Rate limiting and timeout protection
+
 ### API Endpoints
 
 The application provides a REST API for programmatic access:
@@ -170,6 +188,16 @@ The application provides a REST API for programmatic access:
 - `GET /api/v1/downloader/settings` - Get downloader settings
 - `POST /api/v1/downloader/settings` - Update downloader settings
 
+**Recommendations API:**
+- `GET /api/v1/recommendations` - Get personalized work recommendations
+- `POST /api/v1/recommendations/feedback` - Submit feedback on recommendations
+- `POST /api/v1/recommendations/discover` - Discover new works (runs as background job)
+- `POST /api/v1/recommendations/auto-discover` - Trigger automatic discovery (runs as background job)
+- `GET /api/v1/recommendations/jobs/{job_id}` - Get discovery job status
+- `GET /api/v1/recommendations/jobs` - List discovery jobs
+- `GET /api/v1/recommendations/preferences` - Get analyzed user preferences
+- `POST /api/v1/recommendations/rebuild-model` - Rebuild recommendation model
+
 **Note**: For endpoints that require login (`login: true`), you must provide `username` and `password` in the request body. Passwords are encrypted in memory and never stored in the database.
 
 See the FastAPI automatic documentation at `http://localhost:8000/docs` for full API details.
@@ -195,6 +223,13 @@ ao3-tracker/
 │       ├── downloader_config.py       # Downloader configuration
 │       ├── downloader_wrappers.py     # Async wrappers for ao3downloader
 │       ├── downloader_setup.py        # ao3downloader installation utilities
+│       ├── discovery_service.py       # Discovery job management service
+│       ├── routes_recommendations.py  # Recommendations API routes
+│       ├── recommendation/            # Recommendation system modules
+│       │   ├── service.py            # Recommendation service
+│       │   ├── content_based.py      # Content-based filtering
+│       │   ├── discovery.py          # Work discovery from AO3
+│       │   └── auto_discovery.py     # Automated discovery process
 │       └── utils.py                   # Utility functions
 ├── templates/                         # Jinja2 HTML templates
 │   ├── downloader.html               # Downloader interface page

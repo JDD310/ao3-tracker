@@ -290,14 +290,14 @@ def run_auto_discovery(
                     page_url += f"?page={page_num}"
                 
                 # Retry logic with exponential backoff
-                max_retries = 3
-                retry_delay = 2  # Start with 2 seconds
+                max_retries = 2  # Reduced from 3
+                retry_delay = 1  # Reduced from 2 seconds
                 success = False
                 
                 for attempt in range(max_retries):
                     try:
-                        # Increased timeout to 60 seconds
-                        response = session.get(page_url, timeout=60)
+                        # Timeout set to 45 seconds (balance between reliability and speed)
+                        response = session.get(page_url, timeout=45)
                         response.raise_for_status()
                         
                         # Parse work URLs from this page
@@ -318,15 +318,15 @@ def run_auto_discovery(
                             work_urls = work_urls[:max_works_per_search * 2]
                             break
                         
-                        # Small delay between pages to avoid rate limiting
+                        # Small delay between pages to avoid rate limiting (reduced)
                         if page_num < pages_to_check:
-                            time.sleep(1)
+                            time.sleep(0.5)  # Reduced from 1 second
                         
                         break  # Success, exit retry loop
                             
                     except (requests.exceptions.ReadTimeout, requests.exceptions.Timeout) as e:
                         if attempt < max_retries - 1:
-                            wait_time = retry_delay * (2 ** attempt)  # Exponential backoff
+                            wait_time = retry_delay * (2 ** attempt)  # Exponential backoff: 1s, 2s
                             print(f"[Auto-Discovery]   Timeout on page {page_num}, retrying in {wait_time} seconds...")
                             time.sleep(wait_time)
                         else:
