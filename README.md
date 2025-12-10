@@ -26,7 +26,8 @@ A self-hosted web application for tracking and managing your Archive of Our Own 
 - **Settings Page**: Customize app appearance and functionality, run utilities
 
 ### Additional Features
-- **Work Scraping**: Manually scrape and store metadata from AO3 work URLs
+- **Work Scraping**: Manually scrape and store metadata from AO3 work URLs (runs as background job)
+- **Rescrape Works**: Update metadata for all works or only works with missing metadata (tags, word count, etc.)
 - **Statistics**: Calculate and display analytics including:
   - Average words per chapter
   - Update frequency patterns
@@ -144,7 +145,7 @@ To process AO3 subscription emails:
 - **Settings (`/settings`)**: Configure app settings and run utilities:
   - Appearance settings (theme, colors, font size)
   - Functionality settings (page size, default filters/sorts)
-  - Utilities (IMAP ingestion, rescrape works, database management)
+  - Utilities (IMAP ingestion, rescrape works with optional missing-metadata filter, database management)
 - **Downloader (`/downloader`)**: Full-featured interface for downloading works from AO3:
   - Download from AO3 links with customizable options
   - Extract links only (with optional metadata export)
@@ -166,8 +167,10 @@ To process AO3 subscription emails:
   - Searches AO3 for similar works
   - Optionally scrapes and adds discovered works to your database
 - **Auto-Discovery**: Automated discovery process that:
+  - Runs automatically every 30 minutes in the background
   - Analyzes user preferences from interaction history
   - Generates multiple search queries
+  - Tracks search progress and resumes from last searched page (avoids re-searching same pages)
   - Discovers and scrapes new works in the background
   - Rebuilds recommendation models automatically
 - **Background Job Processing**: All discovery operations run as background jobs with:
@@ -199,6 +202,7 @@ The application provides a REST API for programmatic access:
 - `POST /api/v1/downloader/jobs/pinboard` - Create job to download Pinboard bookmarks
 - `POST /api/v1/downloader/jobs/log-visualization` - Create job to generate log visualization
 - `POST /api/v1/downloader/jobs/ignore-list` - Create job to configure ignore list
+- `POST /api/v1/downloader/jobs/rescrape-all-works` - Create job to rescrape all works (with optional missing-metadata filter)
 - `GET /api/v1/downloader/jobs` - List all download jobs
 - `GET /api/v1/downloader/jobs/{job_id}` - Get job status
 - `GET /api/v1/downloader/jobs/{job_id}/progress` - Get job progress updates
@@ -304,6 +308,7 @@ The application uses SQLite with the following main tables:
 - `download_jobs`: Tracks download jobs and their status
 - `download_settings`: Stores downloader configuration settings
 - `app_settings`: Stores application settings (theme, preferences, etc.)
+- `discovery_search_progress`: Tracks discovery search progress to resume from last searched page
 
 ## License
 

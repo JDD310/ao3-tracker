@@ -85,48 +85,43 @@ async def run_imap_ingestion_utility(
 async def run_rescrape_works_utility(
     request: Request,
     background_tasks: BackgroundTasks,
+    only_missing_metadata: Optional[str] = Form(None),
     login: Optional[str] = Form(None),
     username: Optional[str] = Form(None),
     password: Optional[str] = Form(None),
 ):
-    """Run rescrape all works utility."""
+    """Run rescrape all works utility via job system."""
     try:
-        from ao3tracker.rescrape_all_works import get_all_work_urls
-        from ao3tracker.scrape_works import scrape_and_store_works
+        from ao3tracker.downloader_service import create_job, execute_job
         
-        # Get all work URLs
-        urls = get_all_work_urls()
-        
-        if not urls:
-            return {
-                "status": "info",
-                "message": "No works found in database to rescrape"
-            }
+        # Handle checkbox - if present and truthy, it's checked
+        only_missing = only_missing_metadata is not None and only_missing_metadata.lower() in ("true", "on", "1", "yes")
         
         # Determine if login is requested
         use_login = login == "true" or login is True
         
-        # Run in background task
-        async def run_rescrape():
-            def progress_callback(message: str):
-                # Could log to a job table or return via websocket
-                pass
-            
-            await asyncio.to_thread(
-                scrape_and_store_works,
-                urls,
-                force_rescrape=True,
-                login=use_login,
-                username=username if use_login else None,
-                password=password if use_login else None,
-                progress_callback=progress_callback,
-            )
+        params = {
+            "login": use_login,
+            "only_missing_metadata": only_missing,
+        }
         
-        background_tasks.add_task(run_rescrape)
+        # Only include credentials if login is enabled
+        if use_login:
+            if username:
+                params["username"] = username
+            if password:
+                # Encrypt password before storing in job parameters
+                from ao3tracker.password_utils import encrypt_password
+                params["password"] = encrypt_password(password)
+        
+        # Create job and execute it
+        job_id = create_job("rescrape_all_works", params)
+        background_tasks.add_task(execute_job, job_id, background_tasks)
         
         return {
             "status": "success",
-            "message": f"Rescrape started for {len(urls)} work(s)"
+            "job_id": job_id,
+            "message": f"Rescrape job created (ID: {job_id}). Check the Downloader page to view progress."
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error starting rescrape: {str(e)}")

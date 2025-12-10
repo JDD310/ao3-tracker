@@ -10,7 +10,12 @@ from collections import Counter
 
 import requests
 
-from ao3tracker.db import get_connection
+from ao3tracker.db import (
+    get_connection,
+    create_search_progress_hash,
+    get_search_progress,
+    update_search_progress,
+)
 from ao3tracker.recommendation.discovery import (
     analyze_user_preferences,
     build_ao3_search_url,
@@ -275,13 +280,27 @@ def run_auto_discovery(
             desc = ', '.join(search_desc) if search_desc else "general search"
             print(f"[Auto-Discovery] Search {idx}/{len(searches)}: {desc}")
             
+            # Generate hash for this search query to track progress
+            search_params_hash = create_search_progress_hash(search_params)
+            
+            # Check for existing progress
+            progress = get_search_progress(search_params_hash)
+            start_page = 1
+            if progress:
+                start_page = progress['last_page_searched'] + 1
+                print(f"[Auto-Discovery]   Resuming from page {start_page} (last searched: page {progress['last_page_searched']})")
+            else:
+                print(f"[Auto-Discovery]   Starting new search from page 1")
+            
             # Fetch search results from multiple pages (at least 3 pages)
             work_urls = []
-            pages_to_check = 3  # Check at least 3 pages
+            pages_to_check = 3  # Check at least 3 pages per run
+            last_page_searched = start_page - 1  # Track the highest page we successfully searched
             
-            print(f"[Auto-Discovery]   Checking {pages_to_check} pages of search results...")
+            print(f"[Auto-Discovery]   Checking {pages_to_check} pages starting from page {start_page}...")
             
-            for page_num in range(1, pages_to_check + 1):
+            for page_offset in range(pages_to_check):
+                page_num = start_page + page_offset
                 # Add page parameter to URL
                 page_url = search_url
                 if '?' in page_url:
@@ -312,6 +331,7 @@ def run_auto_discovery(
                         work_urls.extend(page_urls)
                         print(f"[Auto-Discovery]   Page {page_num}: Found {len(page_urls)} works (total: {len(work_urls)})")
                         success = True
+                        last_page_searched = page_num  # Update last successfully searched page
                         
                         # Stop if we have enough works for this search
                         if len(work_urls) >= max_works_per_search * 2:
@@ -352,6 +372,11 @@ def run_auto_discovery(
                     # Failed to get this page, but we have some results, continue
                     print(f"[Auto-Discovery]   Skipping page {page_num}, continuing with next page...")
                     continue
+            
+            # Update search progress after completing this search
+            if last_page_searched >= start_page:
+                update_search_progress(search_params_hash, last_page_searched, search_params)
+                print(f"[Auto-Discovery]   Updated progress: last searched page {last_page_searched}")
             
             # Remove duplicates while preserving order
             seen = set()

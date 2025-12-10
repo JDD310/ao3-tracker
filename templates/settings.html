@@ -29,8 +29,15 @@
             <!-- Rescrape Works -->
             <div class="utility-card">
                 <h3>Rescrape All Works</h3>
-                <p>Update metadata (tags, ratings, etc.) for all works in the database.</p>
+                <p>Update metadata (tags, ratings, fandoms, etc.) for works in the database. This runs as a background job - check the <a href="/downloader">Downloader</a> page to view progress.</p>
                 <form class="utility-form" id="rescrape-works-form">
+                    <div class="form-group">
+                        <label>
+                            <input type="checkbox" id="rescrape-only-missing" name="only_missing_metadata" checked>
+                            Only rescrape works with missing metadata
+                        </label>
+                        <small class="form-help">If checked, only works missing tags, word count, or other metadata will be rescraped. Uncheck to rescrape all works.</small>
+                    </div>
                     <div class="form-group">
                         <label>
                             <input type="checkbox" id="rescrape-login" name="login">
@@ -42,6 +49,7 @@
                         <input type="text" id="rescrape-username" name="username" style="margin-bottom: 10px;">
                         <label for="rescrape-password">Password:</label>
                         <input type="password" id="rescrape-password" name="password">
+                        <small class="form-help">Password is encrypted in memory and never stored. It will be cleared after login.</small>
                     </div>
                     <button type="submit" class="btn btn-primary">Start Rescrape</button>
                 </form>
@@ -209,6 +217,14 @@ document.getElementById('rescrape-works-form').addEventListener('submit', async 
     e.preventDefault();
     const formData = new FormData(e.target);
     
+    // Handle only_missing_metadata checkbox
+    const onlyMissingChecked = document.getElementById('rescrape-only-missing').checked;
+    if (onlyMissingChecked) {
+        formData.set('only_missing_metadata', 'true');
+    } else {
+        formData.delete('only_missing_metadata');
+    }
+    
     // Only include login credentials if login is checked
     const loginChecked = document.getElementById('rescrape-login').checked;
     if (!loginChecked) {
@@ -221,7 +237,7 @@ document.getElementById('rescrape-works-form').addEventListener('submit', async 
     }
     
     const statusEl = document.getElementById('rescrape-works-status');
-    statusEl.textContent = 'Starting...';
+    statusEl.textContent = 'Creating job...';
     statusEl.className = 'utility-status info';
     
     try {
@@ -230,8 +246,13 @@ document.getElementById('rescrape-works-form').addEventListener('submit', async 
             body: formData
         });
         const data = await response.json();
-        statusEl.textContent = data.message;
-        statusEl.className = `utility-status ${data.status}`;
+        if (data.job_id) {
+            statusEl.innerHTML = `Job created! <a href="/downloader/job/${data.job_id}" class="btn-link">View Job #${data.job_id}</a>`;
+            statusEl.className = `utility-status ${data.status}`;
+        } else {
+            statusEl.textContent = data.message;
+            statusEl.className = `utility-status ${data.status}`;
+        }
     } catch (error) {
         statusEl.textContent = `Error: ${error.message}`;
         statusEl.className = 'utility-status error';

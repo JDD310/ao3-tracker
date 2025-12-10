@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import sqlite3
 from pathlib import Path
 from typing import Optional, Dict, Any
@@ -197,6 +199,17 @@ def init_db():
     """)
     if cur.fetchone()[0] == 0:
         cur.execute("ALTER TABLE interactions ADD COLUMN notes TEXT")
+
+    # Discovery search progress table to track which pages have been searched
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS discovery_search_progress (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            search_params_hash TEXT UNIQUE NOT NULL,
+            last_page_searched INTEGER DEFAULT 0,
+            last_searched_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            search_params_json TEXT
+        )
+    """)
 
     conn.commit()
     conn.close()
@@ -834,3 +847,100 @@ def delete_work(conn: sqlite3.Connection, work_id: int) -> bool:
     
     conn.commit()
     return True
+
+
+# ============================================================================
+# Discovery search progress tracking functions
+# ============================================================================
+
+def create_search_progress_hash(search_params: Dict[str, Any]) -> str:
+    """Generate a consistent hash from search parameters.
+    
+    Normalizes the search parameters (sorts lists, handles None values)
+    and creates a deterministic hash that uniquely identifies the search query.
+    
+    Args:
+        search_params: Dict with search parameters (fandoms, characters, etc.)
+    
+    Returns:
+        Hex digest of the hash (string)
+    """
+    # Normalize search params for consistent hashing
+    normalized = {}
+    
+    # Sort lists and handle None values
+    for key, value in sorted(search_params.items()):
+        if value is None:
+            normalized[key] = None
+        elif isinstance(value, list):
+            # Sort list and filter out None/empty values
+            normalized[key] = sorted([str(v).strip() for v in value if v])
+        else:
+            normalized[key] = str(value).strip() if value else None
+    
+    # Convert to JSON string for hashing
+    json_str = json.dumps(normalized, sort_keys=True)
+    
+    # Create hash
+    hash_obj = hashlib.md5(json_str.encode('utf-8'))
+    return hash_obj.hexdigest()
+
+
+def get_search_progress(search_params_hash: str) -> Optional[Dict[str, Any]]:
+    """Get the last page searched for a search query.
+    
+    Args:
+        search_params_hash: Hash of the search parameters
+    
+    Returns:
+        Dict with 'last_page_searched' and 'last_searched_at', or None if not found
+    """
+    conn = get_connection()
+    cur = conn.cursor()
+    
+    row = cur.execute("""
+        SELECT last_page_searched, last_searched_at, search_params_json
+        FROM discovery_search_progress
+        WHERE search_params_hash = ?
+    """, (search_params_hash,)).fetchone()
+    
+    conn.close()
+    
+    if row:
+        return {
+            'last_page_searched': row['last_page_searched'],
+            'last_searched_at': row['last_searched_at'],
+            'search_params_json': row['search_params_json'],
+        }
+    return None
+
+
+def update_search_progress(
+    search_params_hash: str,
+    last_page: int,
+    search_params: Dict[str, Any],
+) -> None:
+    """Update the search progress after searching pages.
+    
+    Args:
+        search_params_hash: Hash of the search parameters
+        last_page: Last page number that was searched
+        search_params: Original search parameters dict (for reference)
+    """
+    from datetime import datetime
+    
+    conn = get_connection()
+    cur = conn.cursor()
+    
+    search_params_json = json.dumps(search_params)
+    last_searched_at = datetime.utcnow().isoformat()
+    
+    # Use INSERT OR REPLACE to handle both new and existing entries
+    cur.execute("""
+        INSERT OR REPLACE INTO discovery_search_progress
+        (search_params_hash, last_page_searched, last_searched_at, search_params_json)
+        VALUES (?, ?, ?, ?)
+    """, (search_params_hash, last_page, last_searched_at, search_params_json))
+    
+    conn.commit()
+    conn.close()

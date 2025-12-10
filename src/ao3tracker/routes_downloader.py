@@ -86,6 +86,13 @@ class IgnoreListRequest(BaseModel):
     check_deleted: bool = False
 
 
+class RescrapeAllWorksRequest(BaseModel):
+    login: bool = False
+    username: Optional[str] = None
+    password: Optional[str] = None  # Required if login=True, encrypted in memory
+    only_missing_metadata: bool = False  # Only rescrape works with missing metadata
+
+
 # Job creation endpoints
 @router.post("/jobs/download-from-link")
 async def create_download_job(
@@ -212,6 +219,22 @@ async def create_ignore_list_job(
 ):
     """Create a job to configure ignore list."""
     job_id = create_job("configure_ignore_list", request.model_dump())
+    background_tasks.add_task(execute_job, job_id, background_tasks)
+    return {"job_id": job_id, "status": "pending"}
+
+
+@router.post("/jobs/rescrape-all-works")
+async def create_rescrape_all_works_job(
+    request: RescrapeAllWorksRequest,
+    background_tasks: BackgroundTasks,
+):
+    """Create a job to rescrape all works in the database to update metadata."""
+    params = request.model_dump()
+    # Encrypt password if present
+    if params.get("password"):
+        from ao3tracker.password_utils import encrypt_password
+        params["password"] = encrypt_password(params["password"])
+    job_id = create_job("rescrape_all_works", params)
     background_tasks.add_task(execute_job, job_id, background_tasks)
     return {"job_id": job_id, "status": "pending"}
 

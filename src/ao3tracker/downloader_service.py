@@ -450,6 +450,63 @@ async def execute_job(job_id: int, background_tasks: BackgroundTasks) -> None:
             if password:
                 password = None
         
+        elif job_type == "rescrape_all_works":
+            from ao3tracker.scrape_works import scrape_and_store_works
+            from ao3tracker.rescrape_all_works import get_all_work_urls
+            import asyncio
+            
+            # Decrypt password if present
+            password = params.get("password")
+            if password:
+                from ao3tracker.password_utils import decrypt_password
+                try:
+                    password = decrypt_password(password)
+                except Exception:
+                    password = None
+            
+            # Get option for only missing metadata
+            only_missing = params.get("only_missing_metadata", False)
+            
+            # Run rescraping in thread pool with progress callback
+            def _rescrape_all():
+                # Get work URLs from database (optionally filtered by missing metadata)
+                urls = get_all_work_urls(only_missing_metadata=only_missing)
+                if not urls:
+                    mode_desc = "with missing metadata" if only_missing else ""
+                    return {
+                        "success": False,
+                        "error": f"No works found in database{mode_desc}",
+                        "processed": 0,
+                        "updated": 0,
+                        "errors": [],
+                    }
+                
+                # Rescrape works
+                stats = scrape_and_store_works(
+                    urls,
+                    force_rescrape=True,  # Force rescrape even if work exists
+                    login=params.get("login", False),
+                    username=params.get("username"),
+                    password=password,
+                    progress_callback=lambda msg: progress_callback.update(msg),
+                )
+                
+                mode_desc = " (missing metadata only)" if only_missing else ""
+                return {
+                    "success": True,
+                    "processed": stats["processed"],
+                    "inserted": stats["inserted"],
+                    "updated": stats["updated"],
+                    "errors": stats["errors"],
+                    "only_missing_metadata": only_missing,
+                    "message": f"Rescraped {stats['processed']} works{mode_desc}: {stats['inserted']} inserted, {stats['updated']} updated, {len(stats['errors'])} errors",
+                }
+            
+            result = await asyncio.to_thread(_rescrape_all)
+            # Clear password from memory
+            if password:
+                password = None
+        
         else:
             raise ValueError(f"Unknown job type: {job_type}")
         

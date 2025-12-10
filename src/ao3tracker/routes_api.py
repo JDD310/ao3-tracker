@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from ao3tracker.db import (
@@ -275,47 +275,49 @@ class ScrapeRequest(BaseModel):
 
 
 @router.post("/works/scrape-from-urls")
-async def api_scrape_works_from_urls(request: ScrapeRequest):
+async def api_scrape_works_from_urls(request: ScrapeRequest, background_tasks: BackgroundTasks):
     """
-    Scrape metadata from AO3 work URLs and store in database.
+    Scrape metadata from AO3 work URLs and store in database (runs in background).
     
     Request body:
         - urls: List of AO3 work URLs
         - force_rescrape: If True, rescrape even if work exists (default: False)
     
     Returns:
-        Status and statistics about the scraping operation
+        Job ID for tracking the scraping operation. Use /downloader/jobs/{job_id} to check status.
     """
     if not request.urls:
         raise HTTPException(status_code=400, detail="At least one URL is required")
     
     try:
-        # Password should be provided in plaintext from API, but we encrypt it if needed
-        # For API, we expect plaintext password and use it directly
-        password = request.password
+        from ao3tracker.downloader_service import create_job, execute_job
         
-        stats = scrape_and_store_works(
-            request.urls,
-            force_rescrape=request.force_rescrape,
-            login=request.login,
-            username=request.username,
-            password=password,
-        )
+        # Create a scrape job for progress tracking
+        params = {
+            "urls": request.urls,
+            "force_rescrape": request.force_rescrape,
+            "login": request.login,
+        }
         
-        # Clear password from memory
-        if password:
-            password = None
+        # Only include credentials if login is enabled
+        if request.login:
+            if request.username:
+                params["username"] = request.username
+            if request.password:
+                # Encrypt password before storing in job parameters
+                from ao3tracker.password_utils import encrypt_password
+                params["password"] = encrypt_password(request.password)
+        
+        job_id = create_job("scrape_works", params)
+        background_tasks.add_task(execute_job, job_id, background_tasks)
         
         return {
-            "status": "success",
-            "processed": stats["processed"],
-            "inserted": stats["inserted"],
-            "updated": stats["updated"],
-            "errors": stats["errors"],
-            "message": f"Processed {stats['processed']} URLs: {stats['inserted']} inserted, {stats['updated']} updated, {len(stats['errors'])} errors",
+            "status": "pending",
+            "job_id": job_id,
+            "message": f"Scraping job started for {len(request.urls)} URL(s). Use /downloader/job/{job_id} to check status.",
         }
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error during scraping: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error starting scraping job: {str(e)}")
 
 
 # ============================================================================

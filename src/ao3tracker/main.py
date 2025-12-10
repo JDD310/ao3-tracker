@@ -121,8 +121,8 @@ async def run_auto_discovery_task():
         except Exception as e:
             logger.error(f"Error in auto-discovery task: {e}", exc_info=True)
         
-        # Run every 6 hours
-        await asyncio.sleep(6 * 60 * 60)
+        # Run every 30 minutes
+        await asyncio.sleep(30 * 60)
 
 
 @app.on_event("startup")
@@ -134,7 +134,7 @@ async def startup_event():
     
     # Start automatic discovery task
     asyncio.create_task(run_auto_discovery_task())
-    logger.info("Started automatic discovery task (runs every 6 hours)")
+    logger.info("Started automatic discovery task (runs every 30 minutes)")
 
 # Set up templates for downloader (always available)
 from fastapi.templating import Jinja2Templates
