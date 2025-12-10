@@ -22,8 +22,11 @@ def parse_email_date(date_str: str) -> Optional[datetime]:
             return None
 
 
-def calculate_work_statistics(updates: list, work: dict) -> dict:
-    """Calculate statistics about a work based on its updates."""
+def calculate_work_statistics(updates: list, work: dict, historical_stats: Optional[list] = None) -> dict:
+    """Calculate statistics about a work based on its updates and historical statistics."""
+    if historical_stats is None:
+        historical_stats = []
+    
     stats = {
         "total_updates": len(updates),
         "average_words_per_chapter": None,
@@ -31,7 +34,30 @@ def calculate_work_statistics(updates: list, work: dict) -> dict:
         "next_expected_release": None,
         "average_days_between_updates": None,
         "word_count_data": [],
+        "hits_data": [],
+        "kudos_data": [],
     }
+    
+    # Format historical statistics for graphs
+    hits_data = []
+    kudos_data = []
+    
+    for stat in historical_stats:
+        recorded_at = stat.get("recorded_at")
+        if recorded_at:
+            if stat.get("hits") is not None:
+                hits_data.append({
+                    "date": recorded_at,
+                    "hits": stat["hits"]
+                })
+            if stat.get("kudos") is not None:
+                kudos_data.append({
+                    "date": recorded_at,
+                    "kudos": stat["kudos"]
+                })
+    
+    stats["hits_data"] = hits_data
+    stats["kudos_data"] = kudos_data
     
     if not updates:
         return stats

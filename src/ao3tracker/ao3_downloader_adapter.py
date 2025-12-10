@@ -19,6 +19,7 @@ import ao3downloader.parse_soup as parse_soup
 import ao3downloader.parse_text as parse_text
 from ao3downloader.fileio import FileOps
 from ao3downloader.repo import Repository
+from bs4 import BeautifulSoup
 
 
 def extract_work_id(url: str) -> Optional[str]:
@@ -114,6 +115,63 @@ def parse_words(words_str: str) -> Optional[int]:
         return None
 
 
+def parse_hits(hits_str: str) -> Optional[int]:
+    """Parse hits count string (may contain commas) to integer."""
+    if not hits_str:
+        return None
+    
+    try:
+        # Remove commas and whitespace
+        hits_str = hits_str.replace(",", "").strip()
+        return int(hits_str) if hits_str else None
+    except ValueError:
+        return None
+
+
+def parse_kudos(kudos_str: str) -> Optional[int]:
+    """Parse kudos count string (may contain commas) to integer."""
+    if not kudos_str:
+        return None
+    
+    try:
+        # Remove commas and whitespace
+        kudos_str = kudos_str.replace(",", "").strip()
+        return int(kudos_str) if kudos_str else None
+    except ValueError:
+        return None
+
+
+def extract_summary_html(soup: BeautifulSoup) -> str:
+    """
+    Extract summary HTML from AO3 work page.
+    
+    Looks for <div class="summary module"> containing <blockquote class="userstuff">
+    and extracts the inner HTML of the blockquote element.
+    
+    Args:
+        soup: BeautifulSoup object of the work page
+        
+    Returns:
+        Summary HTML as string, or empty string if not found
+    """
+    try:
+        # Look for summary module div
+        summary_div = soup.find('div', class_='summary module')
+        if not summary_div:
+            # Fallback: try just 'summary' class
+            summary_div = soup.find('div', class_='summary')
+        
+        if summary_div:
+            # Find blockquote with userstuff class
+            blockquote = summary_div.find('blockquote', class_='userstuff')
+            if blockquote:
+                # Extract inner HTML preserving formatting
+                return blockquote.decode_contents()
+    except Exception:
+        pass
+    return ""
+
+
 def fetch_work_metadata_via_ao3_downloader(
     url: str, 
     login: bool = False, 
@@ -199,6 +257,28 @@ def fetch_work_metadata_via_ao3_downloader(
             # Parse word count
             words = parse_words(metadata.get("words", ""))
             
+            # Extract hits and kudos from HTML
+            hits = None
+            kudos = None
+            try:
+                hits_dd = soup.find('dd', class_='hits')
+                if hits_dd:
+                    hits_text = hits_dd.get_text(strip=True)
+                    hits = parse_hits(hits_text)
+            except Exception:
+                pass
+            
+            try:
+                kudos_dd = soup.find('dd', class_='kudos')
+                if kudos_dd:
+                    kudos_text = kudos_dd.get_text(strip=True)
+                    kudos = parse_kudos(kudos_text)
+            except Exception:
+                pass
+            
+            # Extract summary HTML
+            summary_html = extract_summary_html(soup)
+            
             # Determine status (complete vs in-progress)
             # AO3 doesn't always provide this directly, but we can infer from chapters
             status = None
@@ -231,8 +311,10 @@ def fetch_work_metadata_via_ao3_downloader(
                 "status": status,
                 "published_at": published_at,
                 "updated_at": updated_at,
-                "summary_html": "",  # Not available from get_work_metadata_from_work
+                "summary_html": summary_html,
                 "total_word_count": words,
+                "hits": hits,
+                "kudos": kudos,
                 "metadata_source": "scrape",
             }
             
@@ -261,6 +343,28 @@ def fetch_work_metadata_via_ao3_downloader(
     
     # Parse word count
     words = parse_words(metadata.get("words", ""))
+    
+    # Extract hits and kudos from HTML
+    hits = None
+    kudos = None
+    try:
+        hits_dd = soup.find('dd', class_='hits')
+        if hits_dd:
+            hits_text = hits_dd.get_text(strip=True)
+            hits = parse_hits(hits_text)
+    except Exception:
+        pass
+    
+    try:
+        kudos_dd = soup.find('dd', class_='kudos')
+        if kudos_dd:
+            kudos_text = kudos_dd.get_text(strip=True)
+            kudos = parse_kudos(kudos_text)
+    except Exception:
+        pass
+    
+    # Extract summary HTML
+    summary_html = extract_summary_html(soup)
     
     # Determine status (complete vs in-progress)
     # AO3 doesn't always provide this directly, but we can infer from chapters
@@ -294,8 +398,10 @@ def fetch_work_metadata_via_ao3_downloader(
         "status": status,
         "published_at": published_at,
         "updated_at": updated_at,
-        "summary_html": "",  # Not available from get_work_metadata_from_work
+        "summary_html": summary_html,
         "total_word_count": words,
+        "hits": hits,
+        "kudos": kudos,
         "metadata_source": "scrape",
     }
     

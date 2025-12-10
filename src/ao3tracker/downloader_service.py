@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime
+import asyncio
 from typing import Any, Dict, Optional
 
 from fastapi import BackgroundTasks
@@ -69,6 +70,107 @@ except ImportError as e:
 _active_jobs: Dict[int, ProgressCallback] = {}
 # Store cancellation flags for jobs
 _cancelled_jobs: set[int] = set()
+
+# Scraping job queue to prevent rate limiting
+# Jobs that make requests to AO3 should be queued
+SCRAPING_JOB_TYPES = {
+    "download_from_ao3_link",
+    "get_links_only",
+    "download_from_file",
+    "update_incomplete_fics",
+    "download_missing_from_series",
+    "download_marked_for_later",
+    "download_pinboard_bookmarks",
+    "scrape_works",
+    "scrape_subscriptions",
+    "rescrape_all_works",
+}
+
+# Track currently running scraping job ID
+_current_scraping_job: Optional[int] = None
+# Queue of pending scraping job IDs
+_scraping_job_queue: list[int] = []
+
+
+def is_scraping_job(job_type: str) -> bool:
+    """Check if a job type makes requests to AO3 (scraping job)."""
+    return job_type in SCRAPING_JOB_TYPES
+
+
+def get_current_scraping_job() -> Optional[int]:
+    """Get the ID of the currently running scraping job, if any."""
+    global _current_scraping_job
+    
+    # Check in-memory first
+    if _current_scraping_job is not None:
+        # Verify it's still running
+        job = get_job(_current_scraping_job)
+        if job and job["status"] == "running":
+            return _current_scraping_job
+        else:
+            # Job finished, clear it
+            _current_scraping_job = None
+    
+    # Check database for any running scraping jobs
+    conn = get_connection()
+    cur = conn.cursor()
+    
+    scraping_types = ",".join([f"'{t}'" for t in SCRAPING_JOB_TYPES])
+    cur.execute(f"""
+        SELECT id FROM download_jobs
+        WHERE job_type IN ({scraping_types})
+        AND status = 'running'
+        ORDER BY started_at DESC
+        LIMIT 1
+    """)
+    
+    row = cur.fetchone()
+    conn.close()
+    
+    if row:
+        _current_scraping_job = row["id"]
+        return _current_scraping_job
+    
+    return None
+
+
+def queue_scraping_job(job_id: int) -> None:
+    """Add a scraping job to the queue."""
+    global _scraping_job_queue
+    if job_id not in _scraping_job_queue:
+        _scraping_job_queue.append(job_id)
+        update_job_status(job_id, "pending", progress="Waiting for other scraping jobs to complete...")
+
+
+def process_scraping_queue(background_tasks: BackgroundTasks) -> None:
+    """Process the next job in the scraping queue if no scraping job is running."""
+    global _current_scraping_job, _scraping_job_queue
+    
+    # Check if there's already a scraping job running
+    if get_current_scraping_job() is not None:
+        return
+    
+    # Process next job in queue
+    while _scraping_job_queue:
+        next_job_id = _scraping_job_queue.pop(0)
+        
+        # Verify job still exists and is pending
+        job = get_job(next_job_id)
+        if not job:
+            continue  # Job was deleted, skip it
+        
+        if job["status"] not in ("pending", "queued"):
+            continue  # Job already started/finished/cancelled, skip it
+        
+        # Check if job was cancelled
+        if next_job_id in _cancelled_jobs:
+            update_job_status(next_job_id, "cancelled", progress="Job was cancelled while queued")
+            _cancelled_jobs.discard(next_job_id)
+            continue
+        
+        # Start the job
+        background_tasks.add_task(execute_job, next_job_id, background_tasks)
+        break  # Only start one job at a time
 
 
 def create_job(job_type: str, parameters: Dict[str, Any]) -> int:
@@ -201,6 +303,8 @@ def list_jobs(limit: int = 50, status: Optional[str] = None) -> list[Dict[str, A
 
 async def execute_job(job_id: int, background_tasks: BackgroundTasks) -> None:
     """Execute a download job asynchronously."""
+    global _current_scraping_job
+    
     job = get_job(job_id)
     if not job:
         return
@@ -211,6 +315,20 @@ async def execute_job(job_id: int, background_tasks: BackgroundTasks) -> None:
         _cancelled_jobs.discard(job_id)
         return
     
+    job_type = job["job_type"]
+    is_scraping = is_scraping_job(job_type)
+    
+    # If this is a scraping job, check if another scraping job is running
+    if is_scraping:
+        current_scraping = get_current_scraping_job()
+        if current_scraping is not None and current_scraping != job_id:
+            # Another scraping job is running, queue this one
+            queue_scraping_job(job_id)
+            return
+        
+        # Mark this as the current scraping job
+        _current_scraping_job = job_id
+    
     update_job_status(job_id, "running", progress="Initializing job...")
     
     # Create progress callback
@@ -220,7 +338,6 @@ async def execute_job(job_id: int, background_tasks: BackgroundTasks) -> None:
     _active_jobs[job_id] = progress_callback
     
     try:
-        job_type = job["job_type"]
         params = job["parameters"]
         
         if not DOWNLOADER_WRAPPERS_AVAILABLE:
@@ -558,6 +675,14 @@ async def execute_job(job_id: int, background_tasks: BackgroundTasks) -> None:
         # Remove from active jobs and cancelled set
         _active_jobs.pop(job_id, None)
         _cancelled_jobs.discard(job_id)
+        
+        # If this was a scraping job, clear it and process the queue
+        if is_scraping_job(job_type):
+            global _current_scraping_job
+            if _current_scraping_job == job_id:
+                _current_scraping_job = None
+            # Process next job in queue
+            process_scraping_queue(background_tasks)
 
 
 def get_progress(job_id: int) -> Optional[str]:
@@ -580,6 +705,8 @@ def cancel_job(job_id: int) -> bool:
     Returns:
         True if job was cancelled, False if job not found or not running
     """
+    global _current_scraping_job, _scraping_job_queue
+    
     job = get_job(job_id)
     if not job:
         return False
@@ -590,6 +717,14 @@ def cancel_job(job_id: int) -> bool:
     
     # Mark job as cancelled
     _cancelled_jobs.add(job_id)
+    
+    # If job is in the scraping queue, remove it
+    if job_id in _scraping_job_queue:
+        _scraping_job_queue.remove(job_id)
+    
+    # If this is the current scraping job, clear it
+    if _current_scraping_job == job_id:
+        _current_scraping_job = None
     
     # If job is running, cancel its progress callback
     callback = _active_jobs.get(job_id)

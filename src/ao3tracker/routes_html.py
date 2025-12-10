@@ -452,6 +452,7 @@ async def work_detail(work_id: int, request: Request):
             w.url,
             w.last_update_at,
             w.total_word_count,
+            w.summary_html,
             (SELECT u.chapter_label 
              FROM updates u 
              WHERE u.work_id = w.id 
@@ -484,8 +485,18 @@ async def work_detail(work_id: int, request: Request):
 
     updates = [dict(u) for u in updates_rows]
     
+    # Query historical statistics
+    statistics_rows = cur.execute("""
+        SELECT hits, kudos, recorded_at
+        FROM work_statistics
+        WHERE work_id = ?
+        ORDER BY recorded_at ASC
+    """, (work_id,)).fetchall()
+    
+    historical_stats = [dict(row) for row in statistics_rows]
+    
     # Calculate statistics
-    stats = calculate_work_statistics(updates, work)
+    stats = calculate_work_statistics(updates, work, historical_stats)
     
     # Count unread updates
     unread_count = sum(1 for u in updates if not u.get("is_read", 0))

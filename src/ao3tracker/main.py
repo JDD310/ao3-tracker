@@ -114,6 +114,16 @@ async def run_auto_discovery_task():
     
     while True:
         try:
+            # Check if any scraping job is currently running
+            from ao3tracker.downloader_service import get_current_scraping_job
+            current_scraping = get_current_scraping_job()
+            
+            if current_scraping is not None:
+                logger.info(f"Skipping auto-discovery - scraping job {current_scraping} is running. Will retry later.")
+                # Wait a shorter time and check again
+                await asyncio.sleep(5 * 60)  # 5 minutes
+                continue
+            
             from ao3tracker.recommendation.auto_discovery import run_auto_discovery
             logger.info("Running automatic discovery...")
             result = await asyncio.to_thread(run_auto_discovery, user_id=1, max_total_works=50)

@@ -15,7 +15,9 @@ A self-hosted web application for tracking and managing your Archive of Our Own 
 - **Works List**: Browse all tracked works with search and filtering capabilities
 - **Work Details**: Detailed view for each work showing:
   - Complete update history
+  - Work summary (HTML formatted)
   - Word count trends over time
+  - Hits and kudos tracking over time (with charts)
   - Average days between updates
   - Chapter progression tracking
   - Read/unread status
@@ -27,11 +29,15 @@ A self-hosted web application for tracking and managing your Archive of Our Own 
 
 ### Additional Features
 - **Work Scraping**: Manually scrape and store metadata from AO3 work URLs (runs as background job)
+  - Extracts hits, kudos, and summary HTML
+  - Tracks historical statistics over time
+  - Scraping jobs are queued to prevent rate limiting (only one scraping job runs at a time)
 - **Rescrape Works**: Update metadata for all works or only works with missing metadata (tags, word count, etc.)
 - **Statistics**: Calculate and display analytics including:
   - Average words per chapter
   - Update frequency patterns
   - Word count growth over time
+  - Hits and kudos trends over time (historical tracking)
 - **Read/Unread Tracking**: Mark updates as read to track your reading progress
 - **Personal Notes**: Save personal notes and thoughts for each work
 - **Tags Management**: Filter works by tags (characters, relationships, additional tags, categories)
@@ -169,6 +175,7 @@ To process AO3 subscription emails:
   - Optionally scrapes and adds discovered works to your database
 - **Auto-Discovery**: Automated discovery process that:
   - Runs automatically every 30 minutes in the background
+  - Skips execution if scraping jobs are running (prevents rate limiting)
   - Analyzes user preferences from interaction history
   - Generates multiple search queries
   - Tracks search progress and resumes from last searched page (avoids re-searching same pages)
@@ -302,9 +309,10 @@ uvicorn src.ao3tracker.main:app --reload --host 0.0.0.0 --port 8000
 
 ### Database Schema
 The application uses SQLite with the following main tables:
-- `works`: Stores work metadata
+- `works`: Stores work metadata (including hits, kudos, summary_html)
 - `updates`: Stores individual update records
 - `interactions`: Stores user interactions (subscribed, bookmarked, ratings, notes)
+- `work_statistics`: Tracks historical hits and kudos over time
 - `processed_messages`: Tracks processed emails to avoid duplicates
 - `download_jobs`: Tracks download jobs and their status
 - `download_settings`: Stores downloader configuration settings

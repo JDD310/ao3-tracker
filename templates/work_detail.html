@@ -29,6 +29,13 @@
     </p>
 </div>
 
+{% if work.summary_html %}
+<h2>Summary</h2>
+<div class="summary-content" style="margin: 20px 0; padding: 15px; background-color: #f8f9fa; border-radius: 4px; border-left: 4px solid #007bff;">
+    {{ work.summary_html | safe }}
+</div>
+{% endif %}
+
 <h2>Your Rating</h2>
 <div id="rating-section" style="margin-bottom: 20px;">
     <div class="star-rating">
@@ -96,6 +103,20 @@
 <h2>Word Count Over Time</h2>
 <div style="position: relative; height: 400px; margin: 20px 0;">
     <canvas id="wordCountChart"></canvas>
+</div>
+{% endif %}
+
+{% if stats.hits_data %}
+<h2>Hits Over Time</h2>
+<div style="position: relative; height: 400px; margin: 20px 0;">
+    <canvas id="hitsChart"></canvas>
+</div>
+{% endif %}
+
+{% if stats.kudos_data %}
+<h2>Kudos Over Time</h2>
+<div style="position: relative; height: 400px; margin: 20px 0;">
+    <canvas id="kudosChart"></canvas>
 </div>
 {% endif %}
 
@@ -200,6 +221,116 @@
                     callbacks: {
                         label: function(context) {
                             return 'Word Count: ' + context.parsed.y.toLocaleString();
+                        }
+                    }
+                }
+            }
+        }
+    });
+</script>
+{% endif %}
+
+{% if stats.hits_data %}
+<script>
+    // Hits chart
+    const hitsData = {{ stats.hits_data | tojson }};
+    const hitsLabels = hitsData.map(item => {
+        try {
+            const date = new Date(item.date);
+            return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+        } catch (e) {
+            return item.date;
+        }
+    });
+    const hitsValues = hitsData.map(item => item.hits);
+
+    const hitsCtx = document.getElementById('hitsChart').getContext('2d');
+    new Chart(hitsCtx, {
+        type: 'line',
+        data: {
+            labels: hitsLabels,
+            datasets: [{
+                label: 'Hits',
+                data: hitsValues,
+                borderColor: 'rgb(255, 99, 132)',
+                backgroundColor: 'rgba(255, 99, 132, 0.2)',
+                tension: 0.1,
+                fill: true
+            }]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            scales: {
+                y: {
+                    beginAtZero: false,
+                    ticks: {
+                        callback: function(value) {
+                            return value.toLocaleString();
+                        }
+                    }
+                }
+            },
+            plugins: {
+                tooltip: {
+                    callbacks: {
+                        label: function(context) {
+                            return 'Hits: ' + context.parsed.y.toLocaleString();
+                        }
+                    }
+                }
+            }
+        }
+    });
+</script>
+{% endif %}
+
+{% if stats.kudos_data %}
+<script>
+    // Kudos chart
+    const kudosData = {{ stats.kudos_data | tojson }};
+    const kudosLabels = kudosData.map(item => {
+        try {
+            const date = new Date(item.date);
+            return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+        } catch (e) {
+            return item.date;
+        }
+    });
+    const kudosValues = kudosData.map(item => item.kudos);
+
+    const kudosCtx = document.getElementById('kudosChart').getContext('2d');
+    new Chart(kudosCtx, {
+        type: 'line',
+        data: {
+            labels: kudosLabels,
+            datasets: [{
+                label: 'Kudos',
+                data: kudosValues,
+                borderColor: 'rgb(54, 162, 235)',
+                backgroundColor: 'rgba(54, 162, 235, 0.2)',
+                tension: 0.1,
+                fill: true
+            }]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            scales: {
+                y: {
+                    beginAtZero: false,
+                    ticks: {
+                        callback: function(value) {
+                            return value.toLocaleString();
+                        }
+                    }
+                }
+            },
+            plugins: {
+                tooltip: {
+                    callbacks: {
+                        label: function(context) {
+                            return 'Kudos: ' + context.parsed.y.toLocaleString();
                         }
                     }
                 }

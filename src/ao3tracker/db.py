@@ -214,6 +214,24 @@ def init_db():
         )
     """)
 
+    # Work statistics table to track hits and kudos over time
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS work_statistics (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            work_id INTEGER NOT NULL,
+            hits INTEGER,
+            kudos INTEGER,
+            recorded_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (work_id) REFERENCES works (id)
+        )
+    """)
+    
+    # Create index on work_id and recorded_at for efficient queries
+    cur.execute("""
+        CREATE INDEX IF NOT EXISTS idx_work_statistics_work_recorded 
+        ON work_statistics(work_id, recorded_at)
+    """)
+
     conn.commit()
     conn.close()
     
@@ -513,7 +531,41 @@ def upsert_work_with_metadata(
         work_id = cur.lastrowid
     
     conn.commit()
+    
+    # Store statistics if hits or kudos are provided
+    hits = work_metadata.get("hits")
+    kudos = work_metadata.get("kudos")
+    if hits is not None or kudos is not None:
+        insert_work_statistics(conn, work_id, hits, kudos)
+    
     return work_id
+
+
+def insert_work_statistics(
+    conn: sqlite3.Connection,
+    work_id: int,
+    hits: Optional[int],
+    kudos: Optional[int],
+) -> None:
+    """
+    Insert a record of work statistics (hits/kudos) at the current time.
+    
+    Args:
+        conn: Database connection
+        work_id: Work ID
+        hits: Number of hits (can be None)
+        kudos: Number of kudos (can be None)
+    """
+    cur = conn.cursor()
+    from datetime import datetime
+    now_str = datetime.utcnow().isoformat()
+    
+    cur.execute("""
+        INSERT INTO work_statistics (work_id, hits, kudos, recorded_at)
+        VALUES (?, ?, ?, ?)
+    """, (work_id, hits, kudos, now_str))
+    
+    conn.commit()
 
 
 def log_ingestion_start(conn: sqlite3.Connection) -> int:
