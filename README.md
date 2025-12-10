@@ -39,6 +39,7 @@ A self-hosted web application for tracking and managing your Archive of Our Own 
 - **Utilities**: Built-in utilities for:
   - Manual IMAP email ingestion
   - Rescraping all works to update metadata
+  - Database backup and restore (timestamped backups)
   - Clearing email processing history
   - Database reset (with confirmation)
 - **AO3 Downloader Integration**: Full integration with ao3downloader for downloading works:
@@ -145,7 +146,7 @@ To process AO3 subscription emails:
 - **Settings (`/settings`)**: Configure app settings and run utilities:
   - Appearance settings (theme, colors, font size)
   - Functionality settings (page size, default filters/sorts)
-  - Utilities (IMAP ingestion, rescrape works with optional missing-metadata filter, database management)
+  - Utilities (IMAP ingestion, rescrape works with optional missing-metadata filter, database backup/restore, database management)
 - **Downloader (`/downloader`)**: Full-featured interface for downloading works from AO3:
   - Download from AO3 links with customizable options
   - Extract links only (with optional metadata export)

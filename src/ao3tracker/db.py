@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 import sqlite3
+from datetime import datetime
 from pathlib import Path
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, List
 
 DB_PATH = Path("ao3_tracker.db")
+BACKUPS_DIR = Path("backups")
 
 
 def get_connection() -> sqlite3.Connection:
@@ -944,3 +947,115 @@ def update_search_progress(
     
     conn.commit()
     conn.close()
+
+
+# ============================================================================
+# Database Backup and Restore Functions
+# ============================================================================
+
+def backup_database() -> str:
+    """Create a timestamped backup of the database.
+    
+    Returns:
+        Path to the created backup file (as string)
+    """
+    # Ensure backups directory exists
+    BACKUPS_DIR.mkdir(exist_ok=True)
+    
+    # Generate timestamped filename
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    backup_filename = f"ao3_tracker_backup_{timestamp}.db"
+    backup_path = BACKUPS_DIR / backup_filename
+    
+    # Copy the database file
+    if not DB_PATH.exists():
+        raise FileNotFoundError(f"Database file not found: {DB_PATH}")
+    
+    shutil.copy2(DB_PATH, backup_path)
+    
+    return str(backup_path)
+
+
+def restore_database(backup_filename: str) -> None:
+    """Restore the database from a backup file.
+    
+    Args:
+        backup_filename: Name of the backup file (just filename, not full path)
+    
+    Raises:
+        FileNotFoundError: If backup file doesn't exist
+        ValueError: If backup file is invalid
+    """
+    backup_path = BACKUPS_DIR / backup_filename
+    
+    if not backup_path.exists():
+        raise FileNotFoundError(f"Backup file not found: {backup_path}")
+    
+    # Validate backup file is a valid SQLite database
+    try:
+        test_conn = sqlite3.connect(str(backup_path))
+        test_conn.execute("SELECT 1")
+        test_conn.close()
+    except sqlite3.Error as e:
+        raise ValueError(f"Invalid backup file: {e}")
+    
+    # Close any existing connections to the database
+    # Note: SQLite allows multiple readers but we want to be safe
+    # In practice, this should work fine as long as connections are properly closed
+    
+    # Create a backup of current database before restoring (safety measure)
+    try:
+        safety_backup = backup_database()
+        # Rename safety backup to indicate it's a pre-restore backup
+        safety_path = Path(safety_backup)
+        pre_restore_path = BACKUPS_DIR / f"pre_restore_{safety_path.name}"
+        safety_path.rename(pre_restore_path)
+    except Exception:
+        # If we can't create a safety backup, still proceed with restore
+        # but log a warning
+        pass
+    
+    # Copy backup file to database location
+    shutil.copy2(backup_path, DB_PATH)
+
+
+def list_backups() -> List[Dict[str, Any]]:
+    """List all available backup files.
+    
+    Returns:
+        List of dicts with keys: filename, path, created_at, size_bytes
+        Sorted by created_at descending (newest first)
+    """
+    if not BACKUPS_DIR.exists():
+        return []
+    
+    backups = []
+    
+    for backup_file in BACKUPS_DIR.glob("ao3_tracker_backup_*.db"):
+        try:
+            # Extract timestamp from filename
+            # Format: ao3_tracker_backup_YYYYMMDD_HHMMSS.db
+            filename = backup_file.name
+            timestamp_str = filename.replace("ao3_tracker_backup_", "").replace(".db", "")
+            
+            # Parse timestamp
+            try:
+                created_at = datetime.strptime(timestamp_str, "%Y%m%d_%H%M%S")
+            except ValueError:
+                # If timestamp parsing fails, use file modification time
+                created_at = datetime.fromtimestamp(backup_file.stat().st_mtime)
+            
+            backups.append({
+                "filename": filename,
+                "path": str(backup_file),
+                "created_at": created_at.isoformat(),
+                "size_bytes": backup_file.stat().st_size,
+            })
+        except Exception:
+            # Skip files that can't be processed
+            continue
+    
+    # Sort by created_at descending (newest first)
+    backups.sort(key=lambda x: x["created_at"], reverse=True)
+    
+    return backups

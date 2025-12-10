@@ -11,7 +11,13 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
 from ao3tracker.app_config import get_all_app_settings, set_app_setting
-from ao3tracker.db import reset_database, reset_processed_messages_only
+from ao3tracker.db import (
+    backup_database,
+    list_backups,
+    reset_database,
+    reset_processed_messages_only,
+    restore_database,
+)
 
 # Get project root (same level as src/)
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
@@ -162,4 +168,56 @@ async def reset_database_utility(
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error resetting database: {str(e)}")
+
+
+@router.post("/settings/utilities/backup-database", response_class=JSONResponse)
+async def backup_database_utility(request: Request):
+    """Create a backup of the database."""
+    try:
+        backup_path = backup_database()
+        backup_filename = Path(backup_path).name
+        
+        return {
+            "status": "success",
+            "message": f"Backup created successfully: {backup_filename}",
+            "backup_filename": backup_filename,
+            "backup_path": backup_path,
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error creating backup: {str(e)}")
+
+
+@router.get("/settings/utilities/list-backups", response_class=JSONResponse)
+async def list_backups_utility(request: Request):
+    """List all available database backups."""
+    try:
+        backups = list_backups()
+        
+        return {
+            "status": "success",
+            "backups": backups,
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error listing backups: {str(e)}")
+
+
+@router.post("/settings/utilities/restore-database", response_class=JSONResponse)
+async def restore_database_utility(
+    request: Request,
+    backup_filename: str = Form(...),
+):
+    """Restore the database from a backup file."""
+    try:
+        restore_database(backup_filename)
+        
+        return {
+            "status": "success",
+            "message": f"Database restored successfully from: {backup_filename}",
+        }
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error restoring database: {str(e)}")
 

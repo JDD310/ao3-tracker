@@ -66,6 +66,33 @@
                 <div class="utility-status" id="reset-processed-status"></div>
             </div>
 
+            <!-- Backup Database -->
+            <div class="utility-card">
+                <h3>Backup Database</h3>
+                <p>Create a backup of your database. Useful before making changes or updates.</p>
+                <form class="utility-form" id="backup-db-form">
+                    <button type="submit" class="btn btn-primary">Create Backup</button>
+                </form>
+                <div class="utility-status" id="backup-db-status"></div>
+            </div>
+
+            <!-- Restore Database -->
+            <div class="utility-card danger-card">
+                <h3>Restore Database</h3>
+                <p class="warning-text">⚠️ WARNING: Restoring will replace your current database with the selected backup. All changes made after the backup was created will be lost.</p>
+                <form class="utility-form" id="restore-db-form">
+                    <div class="form-group">
+                        <label for="restore-backup-select">Select Backup:</label>
+                        <select id="restore-backup-select" name="backup_filename" required>
+                            <option value="">Loading backups...</option>
+                        </select>
+                        <small class="form-help">Backups are sorted by date (newest first)</small>
+                    </div>
+                    <button type="submit" class="btn btn-danger" id="restore-db-btn" disabled>Restore Backup</button>
+                </form>
+                <div class="utility-status" id="restore-db-status"></div>
+            </div>
+
             <!-- Reset Database -->
             <div class="utility-card danger-card">
                 <h3>Reset Database</h3>
@@ -313,6 +340,119 @@ document.getElementById('reset-db-form').addEventListener('submit', async (e) =>
 document.getElementById('reset-confirm').addEventListener('change', (e) => {
     document.getElementById('reset-db-btn').disabled = !e.target.checked;
 });
+
+// Backup database form handler
+document.getElementById('backup-db-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    
+    const statusEl = document.getElementById('backup-db-status');
+    statusEl.textContent = 'Creating backup...';
+    statusEl.className = 'utility-status info';
+    
+    try {
+        const response = await fetch('/settings/utilities/backup-database', {
+            method: 'POST'
+        });
+        const data = await response.json();
+        statusEl.textContent = data.message;
+        statusEl.className = `utility-status ${data.status}`;
+        
+        // Refresh backup list after creating backup
+        loadBackupList();
+    } catch (error) {
+        statusEl.textContent = `Error: ${error.message}`;
+        statusEl.className = 'utility-status error';
+    }
+});
+
+// Load backup list and populate dropdown
+async function loadBackupList() {
+    const selectEl = document.getElementById('restore-backup-select');
+    const restoreBtn = document.getElementById('restore-db-btn');
+    
+    try {
+        const response = await fetch('/settings/utilities/list-backups');
+        const data = await response.json();
+        
+        // Clear existing options
+        selectEl.innerHTML = '';
+        
+        if (data.backups && data.backups.length > 0) {
+            data.backups.forEach(backup => {
+                const option = document.createElement('option');
+                option.value = backup.filename;
+                // Format date for display
+                const date = new Date(backup.created_at);
+                const dateStr = date.toLocaleString();
+                const sizeMB = (backup.size_bytes / (1024 * 1024)).toFixed(2);
+                option.textContent = `${backup.filename} (${dateStr}, ${sizeMB} MB)`;
+                selectEl.appendChild(option);
+            });
+            restoreBtn.disabled = false;
+        } else {
+            const option = document.createElement('option');
+            option.value = '';
+            option.textContent = 'No backups available';
+            selectEl.appendChild(option);
+            restoreBtn.disabled = true;
+        }
+    } catch (error) {
+        selectEl.innerHTML = '<option value="">Error loading backups</option>';
+        restoreBtn.disabled = true;
+    }
+}
+
+// Restore database form handler
+document.getElementById('restore-db-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    
+    const selectEl = document.getElementById('restore-backup-select');
+    const backupFilename = selectEl.value;
+    
+    if (!backupFilename) {
+        alert('Please select a backup to restore');
+        return;
+    }
+    
+    if (!confirm('⚠️ WARNING: This will replace your current database with the selected backup. All changes made after the backup was created will be lost. Are you absolutely sure?')) {
+        return;
+    }
+    
+    const statusEl = document.getElementById('restore-db-status');
+    statusEl.textContent = 'Restoring backup...';
+    statusEl.className = 'utility-status info';
+    
+    const formData = new FormData();
+    formData.append('backup_filename', backupFilename);
+    
+    try {
+        const response = await fetch('/settings/utilities/restore-database', {
+            method: 'POST',
+            body: formData
+        });
+        const data = await response.json();
+        statusEl.textContent = data.message;
+        statusEl.className = `utility-status ${data.status}`;
+        
+        // Reload page after successful restore to reflect changes
+        if (data.status === 'success') {
+            setTimeout(() => {
+                window.location.reload();
+            }, 2000);
+        }
+    } catch (error) {
+        statusEl.textContent = `Error: ${error.message}`;
+        statusEl.className = 'utility-status error';
+    }
+});
+
+// Enable/disable restore button based on selection
+document.getElementById('restore-backup-select').addEventListener('change', (e) => {
+    document.getElementById('restore-db-btn').disabled = !e.target.value;
+});
+
+// Load backup list on page load
+loadBackupList();
 
 // Show/hide credentials for rescrape
 document.getElementById('rescrape-login').addEventListener('change', (e) => {
