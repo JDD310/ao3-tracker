@@ -125,6 +125,7 @@ async def list_works(
     sort: Optional[str] = Query("title", description="Sort by: 'title', 'word_count', 'next_release'"),
     fandom: Optional[str] = Query(None, description="Filter by fandom"),
     subscribed: Optional[str] = Query(None, description="Filter by subscription: 'true' for subscribed, 'false' for not subscribed"),
+    tags: Optional[str] = Query(None, description="Filter by tags (comma-separated)"),
 ):
     from ao3tracker.utils import calculate_work_statistics
     
@@ -192,6 +193,10 @@ async def list_works(
             w.chapters_current,
             w.chapters_max,
             w.fandoms,
+            w.additional_tags,
+            w.characters,
+            w.relationships,
+            w.categories,
             (SELECT u.chapter_label 
              FROM updates u 
              WHERE u.work_id = w.id 
@@ -218,6 +223,28 @@ async def list_works(
         all_works = filtered_works
         # Recalculate total after filtering
         total = len(all_works)
+    
+    # If tags filter is applied, filter works that contain ALL specified tags
+    # Tags can be in additional_tags, characters, relationships, or categories
+    if tags:
+        tag_list = [t.strip() for t in tags.split(',') if t.strip()]
+        if tag_list:
+            filtered_works = []
+            for work in all_works:
+                # Collect all tags from this work
+                work_tags = []
+                for tag_field in ['additional_tags', 'characters', 'relationships', 'categories']:
+                    tag_str = work.get(tag_field)
+                    if tag_str:
+                        work_tags.extend([t.strip() for t in tag_str.split(',') if t.strip()])
+                
+                # Check if work has all requested tags
+                work_tags_set = set(work_tags)
+                if all(tag in work_tags_set for tag in tag_list):
+                    filtered_works.append(work)
+            all_works = filtered_works
+            # Recalculate total after filtering
+            total = len(all_works)
     
     # Calculate next_expected_release and determine display update date for each work
     for work in all_works:
@@ -286,6 +313,7 @@ async def list_works(
             "sort": sort or "title",
             "fandom": fandom or "",
             "subscribed": subscribed or "",
+            "tags": tags or "",
             "fandoms_with_counts": fandoms_with_counts,
         },
     )

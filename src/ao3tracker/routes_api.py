@@ -10,6 +10,7 @@ from ao3tracker.db import (
     mark_updates_as_read,
     update_interaction,
     get_user_interactions,
+    get_all_tags,
 )
 from ao3tracker.models import (
     Update,
@@ -177,6 +178,25 @@ async def api_list_works(
     )
 
 
+@router.get("/tags")
+async def api_get_tags(q: Optional[str] = Query(None, description="Search query to filter tags")):
+    """Get all unique tags from the database, optionally filtered by search query.
+    
+    Returns a list of tag strings that match the query (case-insensitive).
+    """
+    conn = get_connection()
+    all_tags = get_all_tags(conn)
+    conn.close()
+    
+    if q:
+        # Filter tags that contain the query string (case-insensitive)
+        q_lower = q.lower()
+        filtered_tags = [tag for tag in all_tags if q_lower in tag.lower()]
+        return {"tags": filtered_tags}
+    else:
+        return {"tags": all_tags}
+
+
 @router.get("/works/{work_id}", response_model=WorkDetail)
 async def api_work_detail(work_id: int):
     """Get work details with updates."""
@@ -327,6 +347,13 @@ class RatingRequest(BaseModel):
     user_id: int = 1
     work_id: int
     rating: int = Field(ge=1, le=5, description="Rating from 1 to 5 stars")
+
+
+class NotesRequest(BaseModel):
+    """Request model for notes tracking."""
+    user_id: int = 1
+    work_id: int
+    notes: Optional[str] = None
 
 
 @router.post("/interactions/view")
@@ -493,7 +520,7 @@ async def get_work_interaction(work_id: int, user_id: int = Query(1, description
     
     row = cur.execute("""
         SELECT id, user_id, work_id, subscribed, bookmarked, left_kudos,
-               view_count, rating, dropped, last_viewed_at, created_at, updated_at
+               view_count, rating, dropped, notes, last_viewed_at, created_at, updated_at
         FROM interactions
         WHERE user_id = ? AND work_id = ?
     """, (user_id, work_id)).fetchone()
@@ -504,4 +531,27 @@ async def get_work_interaction(work_id: int, user_id: int = Query(1, description
         return {"interaction": dict(row)}
     else:
         return {"interaction": None}
+
+
+@router.post("/interactions/notes")
+async def track_notes(request: NotesRequest):
+    """Save user notes for a work."""
+    conn = get_connection()
+    cur = conn.cursor()
+    
+    # Verify work exists
+    work_row = cur.execute("SELECT id FROM works WHERE id = ?", (request.work_id,)).fetchone()
+    if work_row is None:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Work not found")
+    
+    update_interaction(
+        conn=conn,
+        user_id=request.user_id,
+        work_id=request.work_id,
+        notes=request.notes,
+    )
+    conn.close()
+    
+    return {"status": "success", "message": f"Notes saved for work {request.work_id}"}
 

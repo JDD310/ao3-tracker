@@ -20,7 +20,10 @@ A self-hosted web application for tracking and managing your Archive of Our Own 
   - Chapter progression tracking
   - Read/unread status
 - **Search**: Search works by title or author
+- **Tags Filtering**: Filter works by tags with autocomplete suggestions
+- **Personal Notes**: Add and save personal notes for each work
 - **Status Page**: View system statistics and health information
+- **Settings Page**: Customize app appearance and functionality, run utilities
 
 ### Additional Features
 - **Work Scraping**: Manually scrape and store metadata from AO3 work URLs
@@ -29,6 +32,14 @@ A self-hosted web application for tracking and managing your Archive of Our Own 
   - Update frequency patterns
   - Word count growth over time
 - **Read/Unread Tracking**: Mark updates as read to track your reading progress
+- **Personal Notes**: Save personal notes and thoughts for each work
+- **Tags Management**: Filter works by tags (characters, relationships, additional tags, categories)
+- **App Settings**: Customize theme (light/dark/auto), colors, page size, and other preferences
+- **Utilities**: Built-in utilities for:
+  - Manual IMAP email ingestion
+  - Rescraping all works to update metadata
+  - Clearing email processing history
+  - Database reset (with confirmation)
 - **AO3 Downloader Integration**: Full integration with ao3downloader for downloading works:
   - Download works from AO3 links (single works, series, or listing pages)
   - Extract work links only (without downloading)
@@ -130,6 +141,10 @@ To process AO3 subscription emails:
 - **Search (`/search`)**: Search for works by title or author
 - **Status (`/status`)**: View system statistics
 - **Scrape Works (`/works/scrape`)**: Manually scrape metadata from AO3 URLs
+- **Settings (`/settings`)**: Configure app settings and run utilities:
+  - Appearance settings (theme, colors, font size)
+  - Functionality settings (page size, default filters/sorts)
+  - Utilities (IMAP ingestion, rescrape works, database management)
 - **Downloader (`/downloader`)**: Full-featured interface for downloading works from AO3:
   - Download from AO3 links with customizable options
   - Extract links only (with optional metadata export)
@@ -170,6 +185,8 @@ The application provides a REST API for programmatic access:
 - `GET /api/v1/works` - List works with pagination
 - `GET /api/v1/works/{id}` - Get work details with updates
 - `POST /api/v1/works/{id}/mark-read` - Mark all updates for a work as read
+- `GET /api/v1/tags` - Get all unique tags (optionally filtered by search query)
+- `POST /api/v1/interactions/notes` - Save personal notes for a work
 
 **Downloader API:**
 - `POST /api/v1/downloader/jobs/download-from-link` - Create download job from AO3 link
@@ -225,6 +242,9 @@ ao3-tracker/
 │       ├── downloader_setup.py        # ao3downloader installation utilities
 │       ├── discovery_service.py       # Discovery job management service
 │       ├── routes_recommendations.py  # Recommendations API routes
+│       ├── routes_settings.py         # Settings and utilities routes
+│       ├── app_config.py              # App settings configuration management
+│       ├── rescrape_all_works.py      # Utility script to rescrape all works
 │       ├── recommendation/            # Recommendation system modules
 │       │   ├── service.py            # Recommendation service
 │       │   ├── content_based.py      # Content-based filtering
@@ -233,7 +253,8 @@ ao3-tracker/
 │       └── utils.py                   # Utility functions
 ├── templates/                         # Jinja2 HTML templates
 │   ├── downloader.html               # Downloader interface page
-│   └── downloader_job.html           # Job status page
+│   ├── downloader_job.html           # Job status page
+│   └── settings.html                  # Settings and utilities page
 ├── static/                            # Static files (CSS, JS)
 ├── ao3downloader/                     # ao3downloader repository (cloned automatically)
 ├── requirements.txt                   # Python dependencies
@@ -278,9 +299,11 @@ uvicorn src.ao3tracker.main:app --reload --host 0.0.0.0 --port 8000
 The application uses SQLite with the following main tables:
 - `works`: Stores work metadata
 - `updates`: Stores individual update records
+- `interactions`: Stores user interactions (subscribed, bookmarked, ratings, notes)
 - `processed_messages`: Tracks processed emails to avoid duplicates
 - `download_jobs`: Tracks download jobs and their status
 - `download_settings`: Stores downloader configuration settings
+- `app_settings`: Stores application settings (theme, preferences, etc.)
 
 ## License
 

@@ -52,6 +52,11 @@
                 <option value="false" {% if subscribed == 'false' %}selected{% endif %}>Not Subscribed</option>
             </select>
         </div>
+        <div style="flex: 1; min-width: 250px;">
+            <label for="tags">Tags:</label>
+            <input type="text" id="tags" name="tags" value="{{ tags }}" placeholder="Search by tags (comma-separated)" list="tag-suggestions" autocomplete="off" style="width: 100%;">
+            <datalist id="tag-suggestions"></datalist>
+        </div>
         <div>
             <button type="submit">Filter</button>
             <a href="/works" style="margin-left: 10px;">Clear</a>
@@ -115,13 +120,13 @@
 {% if total_pages > 1 %}
 <div style="margin-top: 20px; text-align: center;">
     {% if page > 1 %}
-        <a href="?page={{ page - 1 }}&author={{ author }}&filter={{ filter }}&sort={{ sort }}{% if fandom %}&fandom={{ fandom|urlencode }}{% endif %}{% if subscribed %}&subscribed={{ subscribed }}{% endif %}">← Previous</a>
+        <a href="?page={{ page - 1 }}&author={{ author }}&filter={{ filter }}&sort={{ sort }}{% if fandom %}&fandom={{ fandom|urlencode }}{% endif %}{% if subscribed %}&subscribed={{ subscribed }}{% endif %}{% if tags %}&tags={{ tags|urlencode }}{% endif %}">← Previous</a>
     {% endif %}
     
     <span style="margin: 0 20px;">Page {{ page }} of {{ total_pages }}</span>
     
     {% if page < total_pages %}
-        <a href="?page={{ page + 1 }}&author={{ author }}&filter={{ filter }}&sort={{ sort }}{% if fandom %}&fandom={{ fandom|urlencode }}{% endif %}{% if subscribed %}&subscribed={{ subscribed }}{% endif %}">Next →</a>
+        <a href="?page={{ page + 1 }}&author={{ author }}&filter={{ filter }}&sort={{ sort }}{% if fandom %}&fandom={{ fandom|urlencode }}{% endif %}{% if subscribed %}&subscribed={{ subscribed }}{% endif %}{% if tags %}&tags={{ tags|urlencode }}{% endif %}">Next →</a>
     {% endif %}
 </div>
 {% endif %}
@@ -160,6 +165,79 @@
             // Keep original if parsing fails
         }
     });
+    
+    // Tag autocomplete functionality
+    (function() {
+        const tagsInput = document.getElementById('tags');
+        const datalist = document.getElementById('tag-suggestions');
+        let allTags = [];
+        let debounceTimer = null;
+        
+        // Load all tags from API
+        async function loadTags() {
+            try {
+                const response = await fetch('/api/v1/tags');
+                const data = await response.json();
+                allTags = data.tags || [];
+                updateSuggestions('');
+            } catch (error) {
+                console.error('Error loading tags:', error);
+            }
+        }
+        
+        // Update autocomplete suggestions based on current input
+        function updateSuggestions(query) {
+            // Clear existing options
+            datalist.innerHTML = '';
+            
+            if (!query) {
+                // Show all tags if no query
+                allTags.slice(0, 50).forEach(tag => {
+                    const option = document.createElement('option');
+                    option.value = tag;
+                    datalist.appendChild(option);
+                });
+                return;
+            }
+            
+            // Get the last tag being typed (after the last comma)
+            const parts = query.split(',');
+            const currentTag = parts[parts.length - 1].trim().toLowerCase();
+            
+            if (!currentTag) {
+                // If no current tag, show all tags
+                allTags.slice(0, 50).forEach(tag => {
+                    const option = document.createElement('option');
+                    option.value = tag;
+                    datalist.appendChild(option);
+                });
+                return;
+            }
+            
+            // Filter tags that match the current input
+            const matchingTags = allTags.filter(tag => 
+                tag.toLowerCase().includes(currentTag)
+            ).slice(0, 50);
+            
+            matchingTags.forEach(tag => {
+                const option = document.createElement('option');
+                option.value = tag;
+                datalist.appendChild(option);
+            });
+        }
+        
+        // Handle input with debouncing
+        tagsInput.addEventListener('input', function(e) {
+            clearTimeout(debounceTimer);
+            debounceTimer = setTimeout(() => {
+                const query = e.target.value;
+                updateSuggestions(query);
+            }, 150);
+        });
+        
+        // Load tags on page load
+        loadTags();
+    })();
 </script>
 {% endblock %}
 

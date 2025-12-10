@@ -8,7 +8,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from ao3tracker import routes_api, routes_html
+from ao3tracker import routes_api, routes_html, routes_settings
 from ao3tracker.db import init_db
 
 # Import recommendations routes with error handling
@@ -66,6 +66,7 @@ init_db()
 # Register routers
 app.include_router(routes_html.router)
 app.include_router(routes_api.router)
+app.include_router(routes_settings.router)
 
 # Register recommendations router if available
 if RECOMMENDATIONS_ROUTES_AVAILABLE and routes_recommendations:

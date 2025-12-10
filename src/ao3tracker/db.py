@@ -134,6 +134,16 @@ def init_db():
         )
     """)
 
+    # App settings table for web app appearance and functionality
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS app_settings (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            setting_key TEXT UNIQUE NOT NULL,
+            setting_value TEXT,
+            updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+
     # Ingestion log table to track when IMAP ingestion runs
     cur.execute("""
         CREATE TABLE IF NOT EXISTS ingestion_log (
@@ -180,6 +190,13 @@ def init_db():
     """)
     if cur.fetchone()[0] == 0:
         cur.execute("ALTER TABLE interactions ADD COLUMN dropped INTEGER DEFAULT 0")
+    
+    # Add notes column if it doesn't exist (for existing databases)
+    cur.execute("""
+        SELECT COUNT(*) FROM pragma_table_info('interactions') WHERE name='notes'
+    """)
+    if cur.fetchone()[0] == 0:
+        cur.execute("ALTER TABLE interactions ADD COLUMN notes TEXT")
 
     conn.commit()
     conn.close()
@@ -188,6 +205,14 @@ def init_db():
     try:
         from ao3tracker.downloader_config import initialize_default_settings
         initialize_default_settings()
+    except ImportError:
+        # If module not available yet, skip initialization
+        pass
+    
+    # Initialize default app settings (import here to avoid circular dependency)
+    try:
+        from ao3tracker.app_config import initialize_default_app_settings
+        initialize_default_app_settings()
     except ImportError:
         # If module not available yet, skip initialization
         pass
@@ -537,7 +562,7 @@ def get_or_create_interaction(conn: sqlite3.Connection, user_id: int, work_id: i
     # Check if interaction exists
     row = cur.execute("""
         SELECT id, user_id, work_id, subscribed, bookmarked, left_kudos,
-               view_count, rating, dropped, last_viewed_at, created_at, updated_at
+               view_count, rating, dropped, notes, last_viewed_at, created_at, updated_at
         FROM interactions
         WHERE user_id = ? AND work_id = ?
     """, (user_id, work_id)).fetchone()
@@ -559,7 +584,7 @@ def get_or_create_interaction(conn: sqlite3.Connection, user_id: int, work_id: i
     # Return the newly created interaction
     row = cur.execute("""
         SELECT id, user_id, work_id, subscribed, bookmarked, left_kudos,
-               view_count, rating, dropped, last_viewed_at, created_at, updated_at
+               view_count, rating, dropped, notes, last_viewed_at, created_at, updated_at
         FROM interactions
         WHERE user_id = ? AND work_id = ?
     """, (user_id, work_id)).fetchone()
@@ -577,6 +602,7 @@ def update_interaction(
     increment_view: bool = False,
     rating: Optional[int] = None,
     dropped: Optional[bool] = None,
+    notes: Optional[str] = None,
 ) -> None:
     """Update interaction record.
     
@@ -633,6 +659,10 @@ def update_interaction(
         if dropped and rating is None:
             updates.append("rating = NULL")
     
+    if notes is not None:
+        updates.append("notes = ?")
+        params.append(notes)
+    
     if updates:
         updates.append("updated_at = ?")
         params.append(datetime.utcnow().isoformat())
@@ -656,7 +686,7 @@ def get_user_interactions(conn: sqlite3.Connection, user_id: int) -> list[dict]:
     cur = conn.cursor()
     rows = cur.execute("""
         SELECT id, user_id, work_id, subscribed, bookmarked, left_kudos,
-               view_count, rating, dropped, last_viewed_at, created_at, updated_at
+               view_count, rating, dropped, notes, last_viewed_at, created_at, updated_at
         FROM interactions
         WHERE user_id = ?
         ORDER BY updated_at DESC
@@ -738,6 +768,42 @@ def get_fandoms_with_counts(conn: sqlite3.Connection) -> list[tuple[str, int]]:
     
     # Return as list of tuples sorted by count descending
     return fandoms_counter.most_common()
+
+
+def get_all_tags(conn: sqlite3.Connection) -> list[str]:
+    """Get all unique tags from the database.
+    
+    Combines tags from additional_tags, characters, relationships, and categories columns.
+    
+    Returns:
+        List of unique tag strings, sorted alphabetically
+    """
+    from collections import Counter
+    
+    cur = conn.cursor()
+    
+    # Get all tag columns from works
+    rows = cur.execute("""
+        SELECT additional_tags, characters, relationships, categories
+        FROM works
+        WHERE (additional_tags IS NOT NULL AND additional_tags != '')
+           OR (characters IS NOT NULL AND characters != '')
+           OR (relationships IS NOT NULL AND relationships != '')
+           OR (categories IS NOT NULL AND categories != '')
+    """).fetchall()
+    
+    tags_set = set()
+    
+    for row in rows:
+        # Process each tag column
+        for tag_str in row:
+            if tag_str:
+                # Split by comma and strip whitespace
+                tags = [t.strip() for t in tag_str.split(',') if t.strip()]
+                tags_set.update(tags)
+    
+    # Return as sorted list
+    return sorted(tags_set)
 
 
 def delete_work(conn: sqlite3.Connection, work_id: int) -> bool:

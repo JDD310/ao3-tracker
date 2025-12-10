@@ -1,0 +1,385 @@
+{% extends "base.html" %}
+
+{% block title %}AO3 Tracker – Settings & Utilities{% endblock %}
+
+{% block content %}
+<h1>Settings & Utilities</h1>
+
+<div class="settings-container">
+    <!-- Utilities Section -->
+    <section class="settings-section">
+        <h2>Utilities</h2>
+        <p class="section-description">Run utility programs that normally need to be executed separately.</p>
+        
+        <div class="utility-grid">
+            <!-- IMAP Ingestion -->
+            <div class="utility-card">
+                <h3>Run IMAP Ingestion</h3>
+                <p>Manually process AO3 subscription emails from your IMAP inbox.</p>
+                <form class="utility-form" id="ingest-imap-form">
+                    <div class="form-group">
+                        <label for="max_messages">Max Messages:</label>
+                        <input type="number" id="max_messages" name="max_messages" value="100" min="1" max="1000">
+                    </div>
+                    <button type="submit" class="btn btn-primary">Run Ingestion</button>
+                </form>
+                <div class="utility-status" id="ingest-imap-status"></div>
+            </div>
+
+            <!-- Rescrape Works -->
+            <div class="utility-card">
+                <h3>Rescrape All Works</h3>
+                <p>Update metadata (tags, ratings, etc.) for all works in the database.</p>
+                <form class="utility-form" id="rescrape-works-form">
+                    <div class="form-group">
+                        <label>
+                            <input type="checkbox" id="rescrape-login" name="login">
+                            Login to AO3 (required for locked/restricted works)
+                        </label>
+                    </div>
+                    <div class="form-group" id="rescrape-credentials" style="display: none;">
+                        <label for="rescrape-username">Username:</label>
+                        <input type="text" id="rescrape-username" name="username" style="margin-bottom: 10px;">
+                        <label for="rescrape-password">Password:</label>
+                        <input type="password" id="rescrape-password" name="password">
+                    </div>
+                    <button type="submit" class="btn btn-primary">Start Rescrape</button>
+                </form>
+                <div class="utility-status" id="rescrape-works-status"></div>
+            </div>
+
+            <!-- Reset Processed Messages -->
+            <div class="utility-card">
+                <h3>Clear Email Processing History</h3>
+                <p>Clear the processed messages table. Your works and updates will remain intact.</p>
+                <form class="utility-form" id="reset-processed-form">
+                    <button type="submit" class="btn btn-warning">Clear Processed Messages</button>
+                </form>
+                <div class="utility-status" id="reset-processed-status"></div>
+            </div>
+
+            <!-- Reset Database -->
+            <div class="utility-card danger-card">
+                <h3>Reset Database</h3>
+                <p class="warning-text">⚠️ WARNING: This will delete ALL data (works, updates, and processed messages). This action cannot be undone.</p>
+                <form class="utility-form" id="reset-db-form">
+                    <div class="form-group">
+                        <label>
+                            <input type="checkbox" id="reset-confirm" name="confirm" required>
+                            I understand this will delete all data
+                        </label>
+                    </div>
+                    <button type="submit" class="btn btn-danger" id="reset-db-btn" disabled>Reset Database</button>
+                </form>
+                <div class="utility-status" id="reset-db-status"></div>
+            </div>
+        </div>
+    </section>
+
+    <!-- App Settings Section -->
+    <section class="settings-section">
+        <h2>App Settings</h2>
+        <p class="section-description">Customize how the web app looks and functions.</p>
+        
+        <form id="app-settings-form">
+            <!-- Appearance Settings -->
+            <div class="settings-group">
+                <h3>Appearance</h3>
+                
+                <div class="form-group">
+                    <label for="theme">Theme:</label>
+                    <select id="theme" name="theme">
+                        <option value="light" {% if app_settings.theme == 'light' %}selected{% endif %}>Light</option>
+                        <option value="dark" {% if app_settings.theme == 'dark' %}selected{% endif %}>Dark</option>
+                        <option value="auto" {% if app_settings.theme == 'auto' %}selected{% endif %}>Auto (System)</option>
+                    </select>
+                </div>
+
+                <div class="form-group">
+                    <label for="primary_color">Primary Color:</label>
+                    <input type="color" id="primary_color" name="primary_color" value="{{ app_settings.primary_color }}">
+                </div>
+
+                <div class="form-group">
+                    <label for="font_size">Font Size:</label>
+                    <select id="font_size" name="font_size">
+                        <option value="small" {% if app_settings.font_size == 'small' %}selected{% endif %}>Small</option>
+                        <option value="medium" {% if app_settings.font_size == 'medium' %}selected{% endif %}>Medium</option>
+                        <option value="large" {% if app_settings.font_size == 'large' %}selected{% endif %}>Large</option>
+                    </select>
+                </div>
+
+                <div class="form-group">
+                    <label>
+                        <input type="checkbox" id="compact_mode" name="compact_mode" {% if app_settings.compact_mode %}checked{% endif %}>
+                        Compact Mode
+                    </label>
+                </div>
+            </div>
+
+            <!-- Functionality Settings -->
+            <div class="settings-group">
+                <h3>Functionality</h3>
+                
+                <div class="form-group">
+                    <label for="page_size">Default Page Size:</label>
+                    <input type="number" id="page_size" name="page_size" value="{{ app_settings.page_size }}" min="10" max="200" step="10">
+                </div>
+
+                <div class="form-group">
+                    <label for="default_filter">Default Filter (Works page):</label>
+                    <select id="default_filter" name="default_filter">
+                        <option value="all" {% if app_settings.default_filter == 'all' %}selected{% endif %}>All Works</option>
+                        <option value="updated" {% if app_settings.default_filter == 'updated' %}selected{% endif %}>Updated Only</option>
+                    </select>
+                </div>
+
+                <div class="form-group">
+                    <label for="default_sort">Default Sort (Works page):</label>
+                    <select id="default_sort" name="default_sort">
+                        <option value="title" {% if app_settings.default_sort == 'title' %}selected{% endif %}>Title</option>
+                        <option value="word_count" {% if app_settings.default_sort == 'word_count' %}selected{% endif %}>Word Count</option>
+                        <option value="next_release" {% if app_settings.default_sort == 'next_release' %}selected{% endif %}>Next Expected Release</option>
+                    </select>
+                </div>
+
+                <div class="form-group">
+                    <label>
+                        <input type="checkbox" id="auto_mark_read" name="auto_mark_read" {% if app_settings.auto_mark_read %}checked{% endif %}>
+                        Auto-mark updates as read when viewed
+                    </label>
+                </div>
+
+                <div class="form-group">
+                    <label>
+                        <input type="checkbox" id="show_word_count_graphs" name="show_word_count_graphs" {% if app_settings.show_word_count_graphs %}checked{% endif %}>
+                        Show word count graphs on work detail pages
+                    </label>
+                </div>
+
+                <div class="form-group">
+                    <label>
+                        <input type="checkbox" id="show_statistics" name="show_statistics" {% if app_settings.show_statistics %}checked{% endif %}>
+                        Show statistics on work detail pages
+                    </label>
+                </div>
+
+                <div class="form-group">
+                    <label>
+                        <input type="checkbox" id="enable_notifications" name="enable_notifications" {% if app_settings.enable_notifications %}checked{% endif %}>
+                        Enable browser notifications (when available)
+                    </label>
+                </div>
+            </div>
+
+            <div class="form-actions">
+                <button type="submit" class="btn btn-primary">Save Settings</button>
+                <button type="button" class="btn btn-secondary" id="reset-settings-btn">Reset to Defaults</button>
+            </div>
+        </form>
+        
+        <div class="settings-status" id="settings-status"></div>
+    </section>
+</div>
+
+<script>
+// Utility form handlers
+document.getElementById('ingest-imap-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const formData = new FormData(e.target);
+    const statusEl = document.getElementById('ingest-imap-status');
+    statusEl.textContent = 'Starting...';
+    statusEl.className = 'utility-status info';
+    
+    try {
+        const response = await fetch('/settings/utilities/ingest-imap', {
+            method: 'POST',
+            body: formData
+        });
+        const data = await response.json();
+        statusEl.textContent = data.message;
+        statusEl.className = `utility-status ${data.status}`;
+    } catch (error) {
+        statusEl.textContent = `Error: ${error.message}`;
+        statusEl.className = 'utility-status error';
+    }
+});
+
+document.getElementById('rescrape-works-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const formData = new FormData(e.target);
+    
+    // Only include login credentials if login is checked
+    const loginChecked = document.getElementById('rescrape-login').checked;
+    if (!loginChecked) {
+        formData.delete('login');
+        formData.delete('username');
+        formData.delete('password');
+    } else {
+        // Set login as string 'true' for form submission
+        formData.set('login', 'true');
+    }
+    
+    const statusEl = document.getElementById('rescrape-works-status');
+    statusEl.textContent = 'Starting...';
+    statusEl.className = 'utility-status info';
+    
+    try {
+        const response = await fetch('/settings/utilities/rescrape-works', {
+            method: 'POST',
+            body: formData
+        });
+        const data = await response.json();
+        statusEl.textContent = data.message;
+        statusEl.className = `utility-status ${data.status}`;
+    } catch (error) {
+        statusEl.textContent = `Error: ${error.message}`;
+        statusEl.className = 'utility-status error';
+    }
+});
+
+document.getElementById('reset-processed-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!confirm('Are you sure you want to clear the processed messages table?')) {
+        return;
+    }
+    
+    const statusEl = document.getElementById('reset-processed-status');
+    statusEl.textContent = 'Processing...';
+    statusEl.className = 'utility-status info';
+    
+    try {
+        const response = await fetch('/settings/utilities/reset-processed-messages', {
+            method: 'POST'
+        });
+        const data = await response.json();
+        statusEl.textContent = data.message;
+        statusEl.className = `utility-status ${data.status}`;
+    } catch (error) {
+        statusEl.textContent = `Error: ${error.message}`;
+        statusEl.className = 'utility-status error';
+    }
+});
+
+document.getElementById('reset-db-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!confirm('⚠️ FINAL WARNING: This will delete ALL data. Are you absolutely sure?')) {
+        return;
+    }
+    
+    const formData = new FormData(e.target);
+    formData.append('confirm', 'true');
+    
+    const statusEl = document.getElementById('reset-db-status');
+    statusEl.textContent = 'Resetting database...';
+    statusEl.className = 'utility-status info';
+    
+    try {
+        const response = await fetch('/settings/utilities/reset-database', {
+            method: 'POST',
+            body: formData
+        });
+        const data = await response.json();
+        statusEl.textContent = data.message;
+        statusEl.className = `utility-status ${data.status}`;
+    } catch (error) {
+        statusEl.textContent = `Error: ${error.message}`;
+        statusEl.className = 'utility-status error';
+    }
+});
+
+// Enable/disable reset DB button based on checkbox
+document.getElementById('reset-confirm').addEventListener('change', (e) => {
+    document.getElementById('reset-db-btn').disabled = !e.target.checked;
+});
+
+// Show/hide credentials for rescrape
+document.getElementById('rescrape-login').addEventListener('change', (e) => {
+    document.getElementById('rescrape-credentials').style.display = e.target.checked ? 'block' : 'none';
+});
+
+// App settings form handler
+document.getElementById('app-settings-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const formData = new FormData(e.target);
+    const settings = {};
+    
+    for (const [key, value] of formData.entries()) {
+        if (key === 'compact_mode' || key === 'auto_mark_read' || 
+            key === 'show_word_count_graphs' || key === 'show_statistics' || 
+            key === 'enable_notifications') {
+            settings[key] = true;
+        } else {
+            settings[key] = value;
+        }
+    }
+    
+    // Handle checkboxes that weren't checked
+    const checkboxes = ['compact_mode', 'auto_mark_read', 'show_word_count_graphs', 
+                       'show_statistics', 'enable_notifications'];
+    checkboxes.forEach(key => {
+        if (!settings[key]) {
+            settings[key] = false;
+        }
+    });
+    
+    const statusEl = document.getElementById('settings-status');
+    statusEl.textContent = 'Saving...';
+    statusEl.className = 'settings-status info';
+    
+    try {
+        const response = await fetch('/settings/app', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify(settings)
+        });
+        const data = await response.json();
+        statusEl.textContent = data.message || 'Settings saved successfully!';
+        statusEl.className = 'settings-status success';
+        
+        // Apply theme immediately if changed
+        if (settings.theme) {
+            applyTheme(settings.theme);
+        }
+    } catch (error) {
+        statusEl.textContent = `Error: ${error.message}`;
+        statusEl.className = 'settings-status error';
+    }
+});
+
+// Reset to defaults
+document.getElementById('reset-settings-btn').addEventListener('click', () => {
+    if (confirm('Reset all settings to defaults?')) {
+        // Reload page to get defaults
+        window.location.reload();
+    }
+});
+
+// Apply theme
+function applyTheme(theme) {
+    const root = document.documentElement;
+    if (theme === 'dark') {
+        root.classList.add('dark-theme');
+        root.classList.remove('light-theme');
+    } else if (theme === 'light') {
+        root.classList.add('light-theme');
+        root.classList.remove('dark-theme');
+    } else {
+        // Auto: use system preference
+        if (window.matchMedia('(prefers-color-scheme: dark)').matches) {
+            root.classList.add('dark-theme');
+            root.classList.remove('light-theme');
+        } else {
+            root.classList.add('light-theme');
+            root.classList.remove('dark-theme');
+        }
+    }
+}
+
+// Apply theme on page load
+applyTheme('{{ app_settings.theme }}');
+</script>
+{% endblock %}
+
