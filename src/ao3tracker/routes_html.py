@@ -653,58 +653,9 @@ async def status_page(request: Request):
     # Get last ingestion time
     last_ingestion_time = get_last_ingestion_time(conn)
     
-    # Historical data: Works count over time (by month)
-    # Get the earliest update date (when we first started tracking)
-    earliest_update = cur.execute("""
-        SELECT MIN(created_at) FROM updates
-    """).fetchone()
-    
-    works_over_time = []
+    # Historical data: Updates over time
+    works_over_time = []  # Removed - graph no longer displayed
     updates_over_time = []
-    
-    if earliest_update and earliest_update[0]:
-        try:
-            # Parse the earliest date
-            earliest_date_str = earliest_update[0]
-            # Handle different date formats
-            if 'T' in earliest_date_str:
-                earliest_date = datetime.fromisoformat(earliest_date_str.replace('Z', '+00:00'))
-            else:
-                earliest_date = datetime.strptime(earliest_date_str, '%Y-%m-%d %H:%M:%S')
-            
-            if earliest_date.tzinfo:
-                earliest_date = earliest_date.replace(tzinfo=None)
-            
-            # Generate monthly data points
-            current_date = earliest_date.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-            today = datetime.utcnow().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-            
-            while current_date <= today:
-                month_start = current_date.isoformat()
-                # Calculate next month
-                if current_date.month == 12:
-                    next_month = current_date.replace(year=current_date.year + 1, month=1)
-                else:
-                    next_month = current_date.replace(month=current_date.month + 1)
-                month_end = next_month.isoformat()
-                
-                # Count distinct works that have at least one update up to this month
-                # Use the first update's created_at as when the work was first tracked
-                works_at_month = cur.execute("""
-                    SELECT COUNT(DISTINCT work_id)
-                    FROM updates
-                    WHERE created_at <= ?
-                """, (month_end,)).fetchone()[0]
-                
-                works_over_time.append({
-                    "date": month_start,
-                    "count": works_at_month
-                })
-                
-                current_date = next_month
-        except Exception as e:
-            # If date parsing fails, just use current count
-            works_over_time = [{"date": datetime.utcnow().isoformat(), "count": works_count}]
     
     # Updates over time: Use email_date (when email was received) for timeline
     # Get the earliest email_date
@@ -768,9 +719,32 @@ async def status_page(request: Request):
         # No historical data, just show current count
         updates_over_time = [{"date": datetime.utcnow().isoformat(), "count": updates_count}]
     
-    # Fallback if works_over_time is empty
-    if not works_over_time:
-        works_over_time = [{"date": datetime.utcnow().isoformat(), "count": works_count}]
+    # Fandom distribution
+    # Get all works with fandoms
+    fandom_rows = cur.execute("""
+        SELECT fandoms FROM works WHERE fandoms IS NOT NULL AND fandoms != ''
+    """).fetchall()
+    
+    from collections import Counter
+    fandom_distribution = Counter()
+    
+    for row in fandom_rows:
+        fandoms_str = row[0].strip()
+        if fandoms_str:
+            # Check if this work has multiple fandoms (contains comma)
+            fandoms_list = [f.strip() for f in fandoms_str.split(',') if f.strip()]
+            if len(fandoms_list) > 1:
+                # Multiple fandoms: count the combination as one entry
+                fandom_distribution[fandoms_str] += 1
+            elif len(fandoms_list) == 1:
+                # Single fandom: count the individual fandom
+                fandom_distribution[fandoms_list[0]] += 1
+    
+    # Convert to list of (label, count) tuples, sorted by count descending
+    # Limit to top 20 for readability in the graph
+    fandom_distribution_list = fandom_distribution.most_common(20)
+    fandom_labels = [item[0] for item in fandom_distribution_list]
+    fandom_counts = [item[1] for item in fandom_distribution_list]
     
     conn.close()
     
@@ -792,6 +766,8 @@ async def status_page(request: Request):
             "last_ingestion_time": last_ingestion_time,
             "works_over_time": works_over_time,
             "updates_over_time": updates_over_time,
+            "fandom_labels": fandom_labels,
+            "fandom_counts": fandom_counts,
         },
     )
 

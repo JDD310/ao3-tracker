@@ -294,7 +294,10 @@ def upsert_work_and_add_update(
 
     if row is None:
         cur.execute("""
-            INSERT INTO works (ao3_id, title, author, url, last_seen_chapter, last_update_at, total_word_count)
+            INSERT INTO works (
+                ao3_id, title, author, url, last_seen_chapter,
+                last_update_at, total_word_count
+            )
             VALUES (?, ?, ?, ?, ?, ?, ?)
         """, (
             work["ao3_id"],

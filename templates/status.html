@@ -54,11 +54,6 @@
     </div>
 </div>
 
-<h2>Works Over Time</h2>
-<div class="chart-container">
-    <canvas id="worksChart"></canvas>
-</div>
-
 <h2>Updates Over Time</h2>
 <div class="chart-container">
     <canvas id="updatesChart"></canvas>
@@ -67,6 +62,11 @@
 <h2>Works Status Distribution</h2>
 <div class="chart-container">
     <canvas id="statusChart"></canvas>
+</div>
+
+<h2>Fandom Distribution</h2>
+<div class="chart-container">
+    <canvas id="fandomChart"></canvas>
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
@@ -85,60 +85,6 @@
             });
         } catch (e) {
             // Keep original if parsing fails
-        }
-    });
-
-    // Works over time chart
-    const worksData = {{ works_over_time | tojson }};
-    const worksLabels = worksData.map(item => {
-        try {
-            const date = new Date(item.date);
-            return date.toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
-        } catch (e) {
-            return item.date;
-        }
-    });
-    const worksCounts = worksData.map(item => item.count);
-
-    const worksCtx = document.getElementById('worksChart').getContext('2d');
-    new Chart(worksCtx, {
-        type: 'line',
-        data: {
-            labels: worksLabels,
-            datasets: [{
-                label: 'Total Works',
-                data: worksCounts,
-                borderColor: 'rgb(0, 123, 255)',
-                backgroundColor: 'rgba(0, 123, 255, 0.1)',
-                tension: 0.1,
-                fill: true
-            }]
-        },
-        options: {
-            responsive: true,
-            maintainAspectRatio: false,
-            plugins: {
-                legend: {
-                    display: true
-                },
-                tooltip: {
-                    callbacks: {
-                        label: function(context) {
-                            return 'Works: ' + context.parsed.y.toLocaleString();
-                        }
-                    }
-                }
-            },
-            scales: {
-                y: {
-                    beginAtZero: true,
-                    ticks: {
-                        callback: function(value) {
-                            return value.toLocaleString();
-                        }
-                    }
-                }
-            }
         }
     });
 
@@ -221,6 +167,89 @@
             plugins: {
                 legend: {
                     position: 'bottom'
+                },
+                tooltip: {
+                    callbacks: {
+                        label: function(context) {
+                            const label = context.label || '';
+                            const value = context.parsed || 0;
+                            const total = context.dataset.data.reduce((a, b) => a + b, 0);
+                            const percentage = ((value / total) * 100).toFixed(1);
+                            return label + ': ' + value.toLocaleString() + ' (' + percentage + '%)';
+                        }
+                    }
+                }
+            }
+        }
+    });
+
+    // Fandom distribution chart
+    const fandomLabels = {{ fandom_labels | tojson }};
+    const fandomCounts = {{ fandom_counts | tojson }};
+    
+    // Generate colors for the fandom chart
+    const generateColors = (count) => {
+        const colors = [];
+        const baseColors = [
+            'rgba(40, 167, 69, 0.8)',   // green
+            'rgba(255, 193, 7, 0.8)',   // yellow
+            'rgba(0, 123, 255, 0.8)',   // blue
+            'rgba(220, 53, 69, 0.8)',   // red
+            'rgba(108, 117, 125, 0.8)', // gray
+            'rgba(23, 162, 184, 0.8)',  // cyan
+            'rgba(255, 87, 34, 0.8)',   // orange
+            'rgba(156, 39, 176, 0.8)',  // purple
+            'rgba(0, 150, 136, 0.8)',   // teal
+            'rgba(244, 67, 54, 0.8)',   // deep orange
+        ];
+        const borderColors = [
+            'rgb(40, 167, 69)',
+            'rgb(255, 193, 7)',
+            'rgb(0, 123, 255)',
+            'rgb(220, 53, 69)',
+            'rgb(108, 117, 125)',
+            'rgb(23, 162, 184)',
+            'rgb(255, 87, 34)',
+            'rgb(156, 39, 176)',
+            'rgb(0, 150, 136)',
+            'rgb(244, 67, 54)',
+        ];
+        
+        for (let i = 0; i < count; i++) {
+            colors.push({
+                bg: baseColors[i % baseColors.length],
+                border: borderColors[i % borderColors.length]
+            });
+        }
+        return colors;
+    };
+    
+    const fandomColors = generateColors(fandomLabels.length);
+    
+    const fandomCtx = document.getElementById('fandomChart').getContext('2d');
+    new Chart(fandomCtx, {
+        type: 'doughnut',
+        data: {
+            labels: fandomLabels,
+            datasets: [{
+                data: fandomCounts,
+                backgroundColor: fandomColors.map(c => c.bg),
+                borderColor: fandomColors.map(c => c.border),
+                borderWidth: 2
+            }]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+                legend: {
+                    position: 'bottom',
+                    labels: {
+                        boxWidth: 12,
+                        font: {
+                            size: 10
+                        }
+                    }
                 },
                 tooltip: {
                     callbacks: {
