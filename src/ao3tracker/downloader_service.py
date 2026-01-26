@@ -303,7 +303,7 @@ def list_jobs(limit: int = 50, status: Optional[str] = None) -> list[Dict[str, A
 
 async def execute_job(job_id: int, background_tasks: BackgroundTasks) -> None:
     """Execute a download job asynchronously."""
-    global _current_scraping_job
+    global _current_scraping_job, _scraping_job_queue
     
     job = get_job(job_id)
     if not job:
@@ -678,7 +678,6 @@ async def execute_job(job_id: int, background_tasks: BackgroundTasks) -> None:
         
         # If this was a scraping job, clear it and process the queue
         if is_scraping_job(job_type):
-            global _current_scraping_job
             if _current_scraping_job == job_id:
                 _current_scraping_job = None
             # Process next job in queue

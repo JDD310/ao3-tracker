@@ -13,8 +13,22 @@ from ao3tracker.db import init_db
 
 # Import recommendations routes with error handling
 try:
-    from ao3tracker import routes_recommendations
-    RECOMMENDATIONS_ROUTES_AVAILABLE = True
+    from ao3tracker.recommendation.content_based import (
+        sklearn_available,
+        sklearn_import_error,
+    )
+    if not sklearn_available():
+        error = sklearn_import_error()
+        print(
+            "Warning: Recommendations disabled because scikit-learn "
+            f"could not be imported: {error}"
+        )
+        print("Install it with: pip install -r requirements.txt")
+        RECOMMENDATIONS_ROUTES_AVAILABLE = False
+        routes_recommendations = None
+    else:
+        from ao3tracker import routes_recommendations
+        RECOMMENDATIONS_ROUTES_AVAILABLE = True
 except Exception as e:
     print(f"Warning: Could not import recommendations routes: {e}")
     import traceback

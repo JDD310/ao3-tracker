@@ -4,8 +4,14 @@ from __future__ import annotations
 
 from typing import List, Dict, Optional
 import numpy as np
-from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.metrics.pairwise import cosine_similarity
+try:
+    from sklearn.feature_extraction.text import TfidfVectorizer
+    from sklearn.metrics.pairwise import cosine_similarity
+    _SKLEARN_IMPORT_ERROR: Optional[Exception] = None
+except Exception as exc:
+    TfidfVectorizer = None  # type: ignore[assignment]
+    cosine_similarity = None  # type: ignore[assignment]
+    _SKLEARN_IMPORT_ERROR = exc
 import pickle
 from pathlib import Path
 
@@ -51,6 +57,14 @@ class ContentBasedRecommender:
         self.tfidf_matrix: Optional[np.ndarray] = None
         self.work_id_to_index: Dict[int, int] = {}  # work_id -> matrix index
         self.index_to_work_id: Dict[int, int] = {}  # matrix index -> work_id
+
+    def _ensure_sklearn_available(self) -> None:
+        """Raise a helpful error if scikit-learn is not installed."""
+        if _SKLEARN_IMPORT_ERROR is not None:
+            raise RuntimeError(
+                "scikit-learn is required for recommendations. "
+                "Install it with: pip install -r requirements.txt"
+            )
         
     def build_document_text(self, work: dict) -> str:
         """Build a text document from work metadata.
@@ -97,6 +111,7 @@ class ContentBasedRecommender:
         Args:
             works: List of work dicts with metadata
         """
+        self._ensure_sklearn_available()
         if not works:
             raise ValueError("Cannot build model with empty works list")
         
@@ -200,6 +215,7 @@ class ContentBasedRecommender:
         Returns:
             List of dicts: [{'work_id': int, 'score': float}, ...]
         """
+        self._ensure_sklearn_available()
         if self.tfidf_matrix is None or self.vectorizer is None:
             print(f"[Recommendations] Model not built - tfidf_matrix or vectorizer is None")
             return []
@@ -275,10 +291,21 @@ class ContentBasedRecommender:
         Args:
             filepath: Path to load the model from
         """
+        self._ensure_sklearn_available()
         with open(filepath, 'rb') as f:
             data = pickle.load(f)
             self.vectorizer = data['vectorizer']
             self.tfidf_matrix = data['tfidf_matrix']
             self.work_id_to_index = data['work_id_to_index']
             self.index_to_work_id = data['index_to_work_id']
+
+
+def sklearn_available() -> bool:
+    """Return True if scikit-learn imports successfully."""
+    return _SKLEARN_IMPORT_ERROR is None
+
+
+def sklearn_import_error() -> Optional[Exception]:
+    """Return the scikit-learn import error, if any."""
+    return _SKLEARN_IMPORT_ERROR
 

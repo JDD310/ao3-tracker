@@ -68,7 +68,7 @@ async function loadRecommendations() {
         
         // Render recommendations
         listEl.innerHTML = data.recommendations.map(work => `
-            <div class="recommendation-item">
+            <div class="recommendation-item" data-work-id="${work.id}">
                 <h3><a href="${work.url || '#'}" target="_blank">${work.title || 'Untitled'}</a></h3>
                 <p class="author">by ${work.author || 'Unknown'}</p>
                 <p class="metadata">
@@ -164,16 +164,43 @@ async function trackDropped(workId) {
 }
 
 async function hideRecommendation(workId) {
+    // Find the recommendation item by work ID and remove it immediately
+    const listEl = document.getElementById('recommendations-list');
+    if (listEl) {
+        // Find the item using data attribute
+        const item = listEl.querySelector(`.recommendation-item[data-work-id="${workId}"]`);
+        if (item) {
+            // Remove with a fade-out animation
+            item.style.transition = 'opacity 0.3s ease-out';
+            item.style.opacity = '0';
+            setTimeout(() => {
+                item.remove();
+                
+                // Check if list is now empty
+                const remainingItems = listEl.querySelectorAll('.recommendation-item');
+                if (remainingItems.length === 0) {
+                    const emptyEl = document.getElementById('empty-state');
+                    if (emptyEl) {
+                        emptyEl.style.display = 'block';
+                        emptyEl.innerHTML = '<p>No more recommendations to show. Click "Apply Filters" to reload recommendations.</p>';
+                    }
+                }
+            }, 300);
+        }
+    }
+    
+    // Optionally send feedback to backend (fire and forget)
     try {
-        await fetch('/api/v1/recommendations/feedback', {
+        fetch('/api/v1/recommendations/feedback', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
             body: JSON.stringify({user_id: 1, work_id: workId, liked: false})
+        }).catch(error => {
+            console.error('Error sending feedback (non-critical):', error);
         });
-        // Remove from display
-        loadRecommendations();
     } catch (error) {
-        console.error('Error hiding recommendation:', error);
+        // Silently ignore errors - UI update is more important
+        console.error('Error sending feedback (non-critical):', error);
     }
 }
 
