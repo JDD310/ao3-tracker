@@ -36,6 +36,7 @@ data.json
 data/
 downloads/
 fanfic_links.txt
+backups/
 
 # IDE and OS
 .DS_Store

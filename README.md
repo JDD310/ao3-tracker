@@ -24,7 +24,11 @@ A self-hosted web application for tracking and managing your Archive of Our Own 
 - **Search**: Search works by title or author
 - **Tags Filtering**: Filter works by tags with autocomplete suggestions
 - **Personal Notes**: Add and save personal notes for each work
-- **Status Page**: View system statistics and health information
+- **Status Page**: View system statistics and health information:
+  - Database statistics (works, updates, interactions counts)
+  - Updates over time chart
+  - Fandom distribution chart (top 20 fandoms)
+  - System health and last ingestion time
 - **Settings Page**: Customize app appearance and functionality, run utilities
 
 ### Additional Features
