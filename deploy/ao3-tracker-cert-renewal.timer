@@ -1,0 +1,10 @@
+[Unit]
+Description=Monthly Tailscale cert renewal for AO3 Tracker
+
+[Timer]
+OnCalendar=monthly
+Persistent=true
+RandomizedDelaySec=3600
+
+[Install]
+WantedBy=timers.target

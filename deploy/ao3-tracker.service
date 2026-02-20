@@ -1,0 +1,32 @@
+[Unit]
+Description=AO3 Subscription Tracker
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ao3tracker
+Group=ao3tracker
+WorkingDirectory=/opt/ao3-tracker
+EnvironmentFile=/opt/ao3-tracker/.env
+Environment=PYTHONPATH=/opt/ao3-tracker/src
+ExecStartPre=+/opt/ao3-tracker/scripts/refresh-certs.sh
+ExecStart=/opt/ao3-tracker/venv/bin/uvicorn src.ao3tracker.main:app \
+    --host 0.0.0.0 \
+    --port 8443 \
+    --ssl-keyfile /opt/ao3-tracker/certs/key.pem \
+    --ssl-certfile /opt/ao3-tracker/certs/cert.pem
+Restart=always
+RestartSec=10
+
+# Security hardening
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/ao3-tracker
+PrivateTmp=true
+
+# Port 8443 is unprivileged, no special capabilities needed
+
+[Install]
+WantedBy=multi-user.target

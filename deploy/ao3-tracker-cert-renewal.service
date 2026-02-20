@@ -1,0 +1,8 @@
+[Unit]
+Description=Refresh Tailscale certs and restart AO3 Tracker
+After=tailscaled.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/ao3-tracker/scripts/refresh-certs.sh
+ExecStartPost=/usr/bin/systemctl restart ao3-tracker.service

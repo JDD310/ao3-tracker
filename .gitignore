@@ -43,6 +43,7 @@ backups/
 ds.store
 .vscode/
 .idea/
+.claude/
 *.swp
 *.swo
 *~
