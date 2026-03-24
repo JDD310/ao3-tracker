@@ -212,12 +212,66 @@ class RecommendationService:
             
             results.append(work)
         
-        # Re-sort by score after filtering
-        results.sort(key=lambda x: x['score'], reverse=True)
-        
-        print(f"[Recommendations] After filtering: {len(results)} recommendations")
-        
+        # Apply fandom diversity reranking: diminishing returns per fandom
+        results = self._diversify_by_fandom(results)
+
+        print(f"[Recommendations] After filtering and diversifying: {len(results)} recommendations")
+
         return results[:limit]
+
+    @staticmethod
+    def _diversify_by_fandom(
+        results: List[Dict],
+        decay: float = 0.3,
+    ) -> List[Dict]:
+        """Rerank results so no single fandom dominates the list.
+
+        Each work's effective score is multiplied by 1/(1 + count * decay)
+        where count is how many works from that fandom already appear higher
+        in the list.  A decay of 0.3 means the 4th work from the same fandom
+        is scored at ~half its raw similarity.
+        """
+        from collections import Counter
+        fandom_counts: Counter = Counter()
+        reranked: List[tuple] = []  # (effective_score, original_index, work)
+
+        for idx, work in enumerate(results):
+            primary_fandom = ""
+            if work.get("fandoms"):
+                primary_fandom = work["fandoms"].split(",")[0].strip()
+            count = fandom_counts[primary_fandom]
+            effective = work["score"] / (1.0 + count * decay)
+            reranked.append((effective, idx, work))
+            fandom_counts[primary_fandom] += 1
+
+        reranked.sort(key=lambda t: t[0], reverse=True)
+
+        # Re-assign fandom counts for final ordering (greedy pass)
+        fandom_counts.clear()
+        final: List[Dict] = []
+        # Use greedy selection: pick best effective score, update counts, re-score remaining
+        remaining = list(reranked)
+        while remaining:
+            # Find best candidate given current fandom counts
+            best_idx = 0
+            best_eff = -1.0
+            for i, (_, orig_idx, work) in enumerate(remaining):
+                primary_fandom = ""
+                if work.get("fandoms"):
+                    primary_fandom = work["fandoms"].split(",")[0].strip()
+                count = fandom_counts[primary_fandom]
+                eff = work["score"] / (1.0 + count * decay)
+                if eff > best_eff:
+                    best_eff = eff
+                    best_idx = i
+            _, _, chosen = remaining.pop(best_idx)
+            primary_fandom = ""
+            if chosen.get("fandoms"):
+                primary_fandom = chosen["fandoms"].split(",")[0].strip()
+            fandom_counts[primary_fandom] += 1
+            final.append(chosen)
+
+        return final
     
     def rebuild_model(self) -> None:
         """Force rebuild of the recommendation model."""

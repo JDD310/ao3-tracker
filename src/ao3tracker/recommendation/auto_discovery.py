@@ -32,83 +32,101 @@ def generate_diversified_searches(
     num_searches: int = 5,
     preference_weight: float = 0.7,
 ) -> List[Dict[str, any]]:
-    """Generate diversified search queries based on preferences.
-    
+    """Generate diversified search queries distributed across fandoms.
+
+    Searches are round-robined across top fandoms so that no single fandom
+    dominates discovery.  Each fandom gets paired with relevant relationships,
+    characters, or tags where available.
+
     Args:
         preferences: User preferences from analyze_user_preferences()
         num_searches: Number of different searches to generate
         preference_weight: Weight for preference-based searches (0.0-1.0)
             Higher = more preference-focused, lower = more diverse
-    
+
     Returns:
         List of search parameter dicts
     """
     searches = []
-    
-    # Preference-based searches (weighted heavily)
-    num_preference_searches = int(num_searches * preference_weight)
-    
-    # Search 1: Top fandom + top relationships (one fandom only)
-    if preferences['top_fandoms'] and preferences['top_relationships']:
-        for i in range(min(num_preference_searches, 2)):
-            # Use only one fandom at a time
-            top_fandom = preferences['top_fandoms'][0][0]
-            relationships = [r[0] for r in preferences['top_relationships'][:1]]
+    all_fandoms = [f[0] for f in preferences.get('top_fandoms', [])]
+    all_relationships = [r[0] for r in preferences.get('top_relationships', [])]
+    all_characters = [c[0] for c in preferences.get('top_characters', [])]
+    all_tags = [t[0] for t in preferences.get('top_tags', [])]
+    rating = preferences.get('preferred_rating')
+
+    if not all_fandoms:
+        # No fandoms at all: fall back to tag-only searches
+        for tag in all_tags[:num_searches]:
+            searches.append({'tags': [tag], 'weight': 'medium'})
+        return searches[:num_searches]
+
+    # Round-robin fandoms for the preference-focused searches
+    num_pref = max(1, int(num_searches * preference_weight))
+
+    # Build one search per fandom slot, cycling through fandoms
+    for i in range(num_pref):
+        fandom = all_fandoms[i % len(all_fandoms)]
+        variant = i % 3  # rotate: relationships, characters, tags
+
+        if variant == 0 and all_relationships:
             searches.append({
-                'fandoms': [top_fandom],  # Single fandom only
-                'relationships': relationships,
-                'rating': preferences.get('preferred_rating'),
+                'fandoms': [fandom],
+                'relationships': [all_relationships[i % len(all_relationships)]],
+                'rating': rating,
                 'weight': 'high',
             })
-    
-    # Search 2: Top fandom + top characters (one fandom only)
-    if preferences['top_fandoms'] and preferences['top_characters']:
-        top_fandom = preferences['top_fandoms'][0][0]
-        characters = [c[0] for c in preferences['top_characters'][:2]]
-        searches.append({
-            'fandoms': [top_fandom],  # Single fandom only
-            'characters': characters,
-            'rating': preferences.get('preferred_rating'),
-            'weight': 'high',
-        })
-    
-    # Search 3: Top fandom + top tags (one fandom only)
-    if preferences['top_fandoms'] and preferences['top_tags']:
-        top_fandom = preferences['top_fandoms'][0][0]
-        tags = [t[0] for t in preferences['top_tags'][:3]]
-        searches.append({
-            'fandoms': [top_fandom],  # Single fandom only
-            'tags': tags,
-            'rating': preferences.get('preferred_rating'),
-            'weight': 'high',
-        })
-    
-    # Diversified searches (to avoid too much of one type)
-    num_diverse_searches = num_searches - len(searches)
-    
-    # Add some variety: single fandom searches, different combinations
-    if preferences['top_fandoms'] and num_diverse_searches > 0:
-        # Use different fandoms one at a time
-        all_fandoms = [f[0] for f in preferences['top_fandoms']]
-        for i in range(min(num_diverse_searches, len(all_fandoms))):
-            fandom = all_fandoms[i] if i < len(all_fandoms) else all_fandoms[0]
+        elif variant == 1 and all_characters:
             searches.append({
-                'fandoms': [fandom],  # Single fandom only
-                'rating': preferences.get('preferred_rating'),
+                'fandoms': [fandom],
+                'characters': all_characters[:2],
+                'rating': rating,
+                'weight': 'high',
+            })
+        elif all_tags:
+            searches.append({
+                'fandoms': [fandom],
+                'tags': all_tags[:3],
+                'rating': rating,
+                'weight': 'high',
+            })
+        else:
+            searches.append({
+                'fandoms': [fandom],
+                'rating': rating,
+                'weight': 'high',
+            })
+
+    # Diverse searches: fandoms we haven't covered yet, or tag-only
+    covered_fandoms = {s['fandoms'][0] for s in searches if s.get('fandoms')}
+    uncovered = [f for f in all_fandoms if f not in covered_fandoms]
+
+    while len(searches) < num_searches and uncovered:
+        fandom = uncovered.pop(0)
+        searches.append({
+            'fandoms': [fandom],
+            'rating': rating,
+            'weight': 'medium',
+        })
+
+    # Fill remaining slots with tag-only or random-fandom searches
+    tag_idx = 0
+    while len(searches) < num_searches:
+        if all_tags and tag_idx < len(all_tags):
+            searches.append({
+                'tags': [all_tags[tag_idx]],
                 'weight': 'medium',
             })
-    
-    # If we still need more searches, add some with different tags
-    if preferences['top_tags'] and len(searches) < num_searches:
-        remaining = num_searches - len(searches)
-        all_tags = [t[0] for t in preferences['top_tags']]
-        for i in range(min(remaining, len(all_tags))):
-            tag = random.choice(all_tags) if len(all_tags) > 1 else all_tags[0]
+            tag_idx += 1
+        elif all_fandoms:
+            fandom = random.choice(all_fandoms)
             searches.append({
-                'tags': [tag],
+                'fandoms': [fandom],
+                'rating': rating,
                 'weight': 'medium',
             })
-    
+        else:
+            break
+
     return searches[:num_searches]
 
 

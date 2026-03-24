@@ -152,10 +152,15 @@ def build_ao3_search_url(preferences: Dict, max_results: int = 50) -> str:
     params = {}
     
     # Add fandoms using fandom_names parameter (only one fandom at a time)
+    # Rotate through top fandoms across calls to avoid always searching the same one
     if preferences['top_fandoms']:
-        # Use only the top fandom to avoid search issues
-        top_fandom = preferences['top_fandoms'][0][0]
-        params['work_search[fandom_names]'] = top_fandom
+        import hashlib, time
+        # Use hour-based rotation so each call within the same hour is consistent,
+        # but different hours explore different fandoms
+        hour_hash = int(hashlib.md5(str(int(time.time() / 3600)).encode()).hexdigest(), 16)
+        fandom_idx = hour_hash % len(preferences['top_fandoms'])
+        selected_fandom = preferences['top_fandoms'][fandom_idx][0]
+        params['work_search[fandom_names]'] = selected_fandom
     
     # Add characters
     if preferences['top_characters']:

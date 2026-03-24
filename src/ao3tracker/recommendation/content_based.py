@@ -51,12 +51,13 @@ def compute_preference_score(interaction: dict) -> float:
 
 class ContentBasedRecommender:
     """Content-based recommendation engine using TF-IDF."""
-    
+
     def __init__(self):
         self.vectorizer: Optional[TfidfVectorizer] = None
         self.tfidf_matrix: Optional[np.ndarray] = None
         self.work_id_to_index: Dict[int, int] = {}  # work_id -> matrix index
         self.index_to_work_id: Dict[int, int] = {}  # matrix index -> work_id
+        self.work_id_to_fandom: Dict[int, str] = {}  # work_id -> primary fandom
 
     def _ensure_sklearn_available(self) -> None:
         """Raise a helpful error if scikit-learn is not installed."""
@@ -146,53 +147,90 @@ class ContentBasedRecommender:
             work_id = work['id']
             self.work_id_to_index[work_id] = idx
             self.index_to_work_id[idx] = work_id
+            # Store primary fandom (first listed) for diversity features
+            if work.get('fandoms'):
+                primary = work['fandoms'].split(',')[0].strip()
+                if primary:
+                    self.work_id_to_fandom[work_id] = primary
     
     def compute_user_profile_vector(
         self,
         user_interactions: List[dict],
         preference_scores: List[float]
     ) -> np.ndarray:
-        """Compute user profile vector from interactions.
-        
+        """Compute user profile vector from interactions, normalized by fandom.
+
+        Groups interactions by primary fandom and computes a per-fandom centroid,
+        then combines centroids using sqrt-weighted fandom importance. This prevents
+        a single dominant fandom from overwhelming the profile.
+
         Args:
             user_interactions: List of interaction dicts with 'work_id'
             preference_scores: List of preference scores (same order as interactions)
-        
+
         Returns:
             User profile vector (1D numpy array)
         """
         if not user_interactions or self.tfidf_matrix is None:
-            # Return zero vector with correct dimensions
             if self.tfidf_matrix is not None:
                 return np.zeros(self.tfidf_matrix.shape[1])
             return np.array([])
-        
-        # Get TF-IDF vectors for interacted works
-        work_vectors = []
-        weights = []
-        
+
+        # Group interactions by fandom
+        fandom_data: Dict[str, List[tuple]] = {}  # fandom -> [(vector, score)]
+        unknown_fandom: List[tuple] = []
+
         for interaction, score in zip(user_interactions, preference_scores):
             work_id = interaction['work_id']
-            if work_id in self.work_id_to_index:
-                idx = self.work_id_to_index[work_id]
-                work_vector = self.tfidf_matrix[idx].toarray()[0]
-                work_vectors.append(work_vector)
-                weights.append(score)
-        
-        if not work_vectors:
+            if work_id not in self.work_id_to_index:
+                continue
+            idx = self.work_id_to_index[work_id]
+            work_vector = self.tfidf_matrix[idx].toarray()[0]
+            fandom = self.work_id_to_fandom.get(work_id)
+            if fandom:
+                fandom_data.setdefault(fandom, []).append((work_vector, score))
+            else:
+                unknown_fandom.append((work_vector, score))
+
+        if not fandom_data and not unknown_fandom:
             return np.zeros(self.tfidf_matrix.shape[1])
-        
-        # Weighted average
-        work_vectors = np.array(work_vectors)
-        weights = np.array(weights)
-        
-        # Normalize weights (avoid division by zero)
-        if weights.sum() > 0:
-            weights = weights / weights.sum()
-        else:
-            weights = np.ones(len(weights)) / len(weights)
-        
-        user_vector = np.average(work_vectors, axis=0, weights=weights)
+
+        # Compute per-fandom centroids with internal preference weighting
+        fandom_centroids = []
+        fandom_weights = []
+
+        for fandom, items in fandom_data.items():
+            vectors = np.array([v for v, _ in items])
+            scores = np.array([s for _, s in items])
+            total_score = scores.sum()
+            if total_score > 0:
+                scores_norm = scores / total_score
+            else:
+                scores_norm = np.ones(len(scores)) / len(scores)
+            centroid = np.average(vectors, axis=0, weights=scores_norm)
+            fandom_centroids.append(centroid)
+            # sqrt weighting: diminishing returns for dominant fandoms
+            fandom_weights.append(np.sqrt(max(total_score, 1.0)))
+
+        # Include unknown-fandom works as their own group
+        if unknown_fandom:
+            vectors = np.array([v for v, _ in unknown_fandom])
+            scores = np.array([s for _, s in unknown_fandom])
+            total_score = scores.sum()
+            if total_score > 0:
+                scores_norm = scores / total_score
+            else:
+                scores_norm = np.ones(len(scores)) / len(scores)
+            centroid = np.average(vectors, axis=0, weights=scores_norm)
+            fandom_centroids.append(centroid)
+            fandom_weights.append(np.sqrt(max(total_score, 1.0)))
+
+        # Combine fandom centroids
+        fandom_centroids = np.array(fandom_centroids)
+        fandom_weights = np.array(fandom_weights)
+        fandom_weights = fandom_weights / fandom_weights.sum()
+
+        user_vector = np.average(fandom_centroids, axis=0, weights=fandom_weights)
         return user_vector
     
     def recommend_for_user(
@@ -283,6 +321,7 @@ class ContentBasedRecommender:
                 'tfidf_matrix': self.tfidf_matrix,
                 'work_id_to_index': self.work_id_to_index,
                 'index_to_work_id': self.index_to_work_id,
+                'work_id_to_fandom': self.work_id_to_fandom,
             }, f)
     
     def load_model(self, filepath: Path) -> None:
@@ -298,6 +337,7 @@ class ContentBasedRecommender:
             self.tfidf_matrix = data['tfidf_matrix']
             self.work_id_to_index = data['work_id_to_index']
             self.index_to_work_id = data['index_to_work_id']
+            self.work_id_to_fandom = data.get('work_id_to_fandom', {})
 
 
 def sklearn_available() -> bool:
