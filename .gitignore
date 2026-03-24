@@ -53,6 +53,12 @@ INTEGRATION_PLAN.md
 AO3DOWNLOADER_INTEGRATION_PLAN.md
 worktrees.json
 ao3downloader
+refresh-certs.sh
+ao3-tracker-cert-renewal.service
+ao3-tracker-cert-renewal.timer
+ao3-tracker.service
+setup-pi.sh
+
 
 # Web/Astro (for site/ directory)
 node_modules/
